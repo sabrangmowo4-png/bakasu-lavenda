@@ -2668,6 +2668,13 @@ jobs:
                new = prepare_creds();
           EOF
 
+          # BakaSU fa2d5e6d (e5445ab1 "set fallback version to v1.0.0") mengganti nilai fallback KSU_TAG_NAME di Kbuild dari "v4.1.0"
+          # ke "v1.0.0". Baris itu adalah konteks hunk 1; samakan konteks patch dengan isi Kbuild yang ada supaya cocok di kedua versi.
+          if grep -q 'echo "v1\.0\.0")' "$KSU_ROOT/kernel/Kbuild" 2>/dev/null; then
+            sed -i 's/echo "v4\.1\.0")/echo "v1.0.0")/' "$PATCH_FILE"
+            echo "::notice::Konteks Kbuild patch disesuaikan: fallback KSU_TAG_NAME = v1.0.0"
+          fi
+
           # Anchor-based insertion for ksu_handle_selinux_inode_setxattr(): finds the
           # function by its definition (regardless of which of the three
           # LINUX_VERSION_CODE signature variants is active) and inserts the guard
