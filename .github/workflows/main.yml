@@ -2466,8 +2466,23 @@ jobs:
           if /tmp/selinux_hide_expand.sh --check "$K"; then
             echo "::notice::guard selinux_hide sudah ada di ${KSU_LABEL}; dilewati"
           else
-            /tmp/selinux_hide_expand.sh "$K" \
-              || { echo "::error::selinux_hide_expand.sh tidak cocok dengan BakaSU ${KSU_LABEL} (${KSU_COMMIT:0:8}); patch dibuat untuk Kbuild/selinux_hide_auto.c versi lain. Kirim log ini."; exit 1; }
+            if ! /tmp/selinux_hide_expand.sh "$K"; then
+              # Diagnosis: hunk mana yang gagal + isi bagian terkait dari berkas BakaSU ini (kirim log langkah ini bila gagal).
+              awk '/^cat > "\$PATCH_FILE" <<.EOF.$/{f=1;next} f&&/^EOF$/{exit} f' /tmp/selinux_hide_expand.sh > /tmp/selhide.patch
+              echo "== Patch dari skrip: $(grep -c '^@@' /tmp/selhide.patch) hunk =="
+              echo "== patch --dry-run (per hunk) =="
+              patch -p1 -d "$K" --fuzz=0 --forward --dry-run < /tmp/selhide.patch || true
+              echo "== blob BakaSU ini vs blob dasar patch (Kbuild b637cd8e, selinux_hide_auto.c a37b1d0c) =="
+              git -C "$K" rev-parse --short=8 HEAD:kernel/Kbuild HEAD:kernel/feature/selinux_hide/selinux_hide_auto.c || true
+              echo "== kernel/Kbuild baris 76-96 =="; sed -n '76,96p' "$K/kernel/Kbuild" || true
+              F="$K/kernel/feature/selinux_hide/selinux_hide_auto.c"
+              echo "== selinux_hide_auto.c: $(wc -l < "$F") baris; riwayat =="; git -C "$K" log -6 --format='%h %ad %s' --date=short -- kernel/feature/selinux_hide/selinux_hide_auto.c
+              for fn in 'static write_op_fn' 'ssize_t my_write_context' 'ssize_t my_write_access' 'ksu_handle_selinux_setprocattr' 'ksu_handle_selinux_inode_setxattr'; do
+                echo "== grep: ${fn} =="; grep -nF -B2 -A14 "$fn" "$F" | head -60 || true
+              done
+              echo "::error::selinux_hide_expand.sh tidak cocok dengan BakaSU ${KSU_LABEL} (${KSU_COMMIT:0:8}); lihat hunk yang gagal di atas. Kirim log langkah ini."
+              exit 1
+            fi
             /tmp/selinux_hide_expand.sh --check "$K" || { echo "::error::guard selinux_hide tidak lengkap setelah diterapkan"; exit 1; }
           fi
           grep -q 'ksu_selinux_hide_blocked_context' KernelSU/kernel/feature/selinux_hide/selinux_hide_auto.c
