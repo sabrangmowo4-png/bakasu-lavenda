@@ -49,7 +49,8 @@ name: Lavender Kernel 4.19 - BakaSU + NoMount + CIP + BBR + BORE + Maple
 # NoMount     : v2.4.0 (maxsteeel/nomount) built-in (CONFIG_NOMOUNT=y) lewat setup.sh resmi dari tag. Modul metamodule di perangkat
 #               harus ikut v2.4.0 (driver dan modul dirilis berpasangan).
 # Kernel base : source tree di-merge dengan upstream CIP (linux-4.19.y-cip) SEBELUM patch lain (input merge_cip, default aktif),
-#               lalu bump localversion-st dan cherry-pick 3 commit Maya Kernel.
+#               lalu merge tag CAF LA.UM.12.2.1.r1-04000-sdm660.0 (input merge_caf, nilai tetap di env CAF_TAG), bump localversion-st
+#               dan cherry-pick 3 commit Maya Kernel.
 # Toolchain   : AOSP Clang r639965 (clang 24.0.1). LTO mengikuti input lto_mode (default full, fallback otomatis).
 # Tree source TIDAK boleh membawa root/SUSFS bawaan: workflow berhenti jika terdeteksi.
 # Maple I/O  : scheduler blk-mq "maple" (block/maple-iosched.c, tertanam di file ini), dibangun built-in; opsional jadi default.
@@ -84,10 +85,10 @@ on:
         description: "Merge upstream CIP (linux-4.19.y-cip: 4.19.325 + backport keamanan CIP) ke tree sebelum patch lain. Konflik diselesaikan dengan versi tree. Butuh riwayat git upstream di tree; bila tidak ada, build berhenti dengan pesan jelas (matikan input ini untuk melewati)."
         type: boolean
         default: true
-      cip_commit:
-        description: "Kunci commit CIP (hash). Kosong = ujung terbaru linux-4.19.y-cip setiap kali build dijalankan (default, selalu commit terbaru). Isi hash untuk build yang bisa diulang persis sama."
-        default: ""
-        type: string
+      merge_caf:
+        description: "Merge tag CAF/CodeLinaro LA.UM.12.2.1.r1-04000-sdm660.0 (msm-4.19) ke tree sesudah merge CIP. Konflik diselesaikan dengan versi tree (area vendor tetap versi tree). Build BERHENTI bila tag tidak bisa diambil; matikan input ini bila perlu."
+        type: boolean
+        default: true
       st_version:
         description: "Nomor versi source kernel (file localversion-st). KOSONG (default) = ikut nilai dari source asli (user-why-red) apa adanya, jadi selalu mengikuti commit terbaru mereka. Isi angka (mis. 21 = -st21) hanya untuk menimpa."
         default: ""
@@ -227,11 +228,17 @@ env:
   # Mirror resmi CIP (GitLab), dicoba bila git.kernel.org tidak terjangkau dari runner (pisahkan dengan spasi bila lebih dari satu).
   CIP_REPO_MIRRORS: "https://gitlab.com/cip-project/cip-kernel/linux-cip.git"
   CIP_BRANCH: linux-4.19.y-cip
-  # Kosong = ujung branch terbaru. Isi (input cip_commit) = kunci ke hash tertentu.
-  CIP_PIN: ${{ inputs.cip_commit }}
+  # Kosong = ujung branch terbaru. Isi hash di sini untuk mengunci commit CIP (dulu input cip_commit, dipindah karena batas 25 input).
+  CIP_PIN: ""
   # Area yang dikustomisasi vendor/Starlight: SETELAH merge dikembalikan ke versi tree. Perubahan CIP di sini ditulis untuk kode
   # upstream polos dan tidak cocok dengan kode tree (terbukti: schedutil up/down_rate_limit_us, glink chinfo, mbcache e_flags).
   CIP_KEEP_TREE: "kernel/sched drivers/rpmsg include/linux/rpmsg.h include/linux/rpmsg fs/mbcache.c include/linux/mbcache.h fs/ext4/xattr.c fs/ext4/xattr.h fs/ext2/xattr.c drivers/soc/qcom drivers/staging drivers/gpu/msm drivers/media/platform/msm techpack arch/arm64/boot/dts arch/arm64/configs"
+
+  # --- CAF / CodeLinaro msm-4.19 (merge tag, sesudah merge CIP; sama seperti workflow MultiSU) ---
+  CAF_MERGE: ${{ inputs.merge_caf == false && 'false' || 'true' }}
+  CAF_TAG: "LA.UM.12.2.1.r1-04000-sdm660.0"
+  CAF_COMMIT_HINT: "4e8073f7219f40dafea4bdfe6e88b2dcf82e092c"
+  CAF_REPOS: "https://git.codelinaro.org/clo/la/kernel/msm-4.19.git https://git.codelinaro.org/clo/la/kernel/msm-4.19 https://source.codeaurora.org/quic/la/kernel/msm-4.19"
 
   # --- Versi source kernel (localversion-st) ---
   # Kosong = ikut localversion-st dari source asli (dibaca di langkah bump)
@@ -364,7 +371,7 @@ jobs:
           CIP_REF="refs/remotes/cip/${CIP_BRANCH}"
           if [ -n "${CIP_PIN}" ]; then
             git rev-parse -q --verify "${CIP_PIN}^{commit}" >/dev/null \
-              || { echo "::error::cip_commit '${CIP_PIN}' tidak ditemukan di ${CIP_BRANCH}"; exit 1; }
+              || { echo "::error::CIP_PIN '${CIP_PIN}' tidak ditemukan di ${CIP_BRANCH}"; exit 1; }
             CIP_REF="$(git rev-parse "${CIP_PIN}^{commit}")"
             echo "::notice::CIP dikunci ke ${CIP_REF:0:8} (bukan ujung branch)"
           fi
@@ -434,6 +441,130 @@ jobs:
           grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION) ' Makefile
           git diff --shortstat "$PRE" HEAD || true
           echo "::notice::Upstream CIP ${CIP_BRANCH} @ $(git rev-parse --short=8 "$CIP_REF") di-merge ke tree"
+
+      - name: Merge tag CAF (CodeLinaro msm-4.19)
+        if: ${{ env.CAF_MERGE == 'true' }}
+        working-directory: kernel
+        run: |
+          set -eo pipefail
+          git config user.name "ci"; git config user.email "ci@local"
+          retry() { local n; for n in 1 2 3 4 5; do "$@" && return 0; echo "::warning::percobaan $n/5 gagal: $*"; sleep $((n*15)); done; return 1; }
+          if [ -f .git/shallow ]; then retry git fetch -q --unshallow origin; fi
+          echo "== Sebelum merge CAF =="
+          grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION) ' Makefile
+          CAF_OK=""; CAF_NAME=""
+          for round in 1 2 3; do
+            for U in $CAF_REPOS; do
+              for T in "$CAF_TAG" "${CAF_TAG}.0" "${CAF_TAG%.0}"; do
+                echo "== CAF: coba $U tag $T (putaran $round/3) =="
+                timeout 60 git ls-remote --exit-code --tags "$U" "refs/tags/${T}" >/dev/null 2>&1 || continue
+                git remote remove caf 2>/dev/null || true
+                git remote add caf "$U"
+                if timeout 1800 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=90 fetch -q --no-tags caf "+refs/tags/${T}:refs/tags/caf-${T}"; then
+                  CAF_OK="$U"; CAF_NAME="$T"; break 3
+                fi
+                echo "::warning::fetch tag $T dari $U gagal"
+              done
+            done
+            [ "$round" -lt 3 ] && sleep $((round*20))
+          done
+          if [ -z "$CAF_OK" ] && [ -n "${CAF_COMMIT_HINT:-}" ] && [[ "$CAF_TAG" == *c26-01900* ]]; then
+            for U in $CAF_REPOS; do
+              echo "== CAF: tag tidak ditemukan, coba commit ${CAF_COMMIT_HINT:0:8} dari $U =="
+              git remote remove caf 2>/dev/null || true
+              git remote add caf "$U"
+              if timeout 1800 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=90 fetch -q --no-tags caf "$CAF_COMMIT_HINT"; then
+                git tag -f "caf-${CAF_TAG}" FETCH_HEAD >/dev/null
+                CAF_OK="$U"; CAF_NAME="$CAF_TAG"; break
+              fi
+            done
+          fi
+          [ -n "$CAF_OK" ] \
+            || { echo "::error::Tag CAF '${CAF_TAG}' tidak bisa diambil dari: ${CAF_REPOS}. Periksa nama tag / jaringan runner, atau matikan input merge_caf."; exit 1; }
+          echo "::notice::CAF diambil dari $CAF_OK, tag $CAF_NAME"
+          echo "CAF_TAG_USED=${CAF_NAME}" >> "$GITHUB_ENV"
+          CAF_REF="$(git rev-parse "refs/tags/caf-${CAF_NAME}^{commit}")"
+          git log -1 --format='CAF:  %h %s (%cd)' "$CAF_REF"
+          BASE="$(git merge-base HEAD "$CAF_REF" || true)"
+          [ -n "$BASE" ] || { echo "::error::Tree tidak berbagi riwayat git dengan tag CAF ${CAF_NAME}; merge tidak mungkin. Matikan input merge_caf."; exit 1; }
+          echo "merge-base: $(git log -1 --format='%h %s (%cd)' "$BASE")"
+          read -r AHEAD BEHIND < <(git rev-list --left-right --count HEAD..."$CAF_REF")
+          echo "Tree punya ${AHEAD} commit di luar tag; tag punya ${BEHIND} commit yang belum ada di tree"
+          echo "CAF_COMMIT=${CAF_REF}" >> "$GITHUB_ENV"
+          if [ "$BEHIND" -eq 0 ]; then
+            echo "::notice::Tree sudah memuat seluruh tag ${CAF_NAME}"
+            echo "CAF_MERGED=sudah-sama" >> "$GITHUB_ENV"; exit 0
+          fi
+          PRE="$(git rev-parse HEAD)"
+          set +e
+          git merge --no-edit --no-ff -X ours -m "Merge tag ${CAF_NAME} (CAF)" "$CAF_REF" >/tmp/caf-merge.log 2>&1
+          RC=$?
+          set -e
+          tail -5 /tmp/caf-merge.log || true
+          if [ "$RC" -ne 0 ]; then
+            git diff --name-only --diff-filter=U > /tmp/caf-conflicts.txt || true
+            echo "== Konflik diselesaikan ke versi tree ($(wc -l < /tmp/caf-conflicts.txt)) =="
+            head -60 /tmp/caf-conflicts.txt
+            while IFS= read -r f; do
+              [ -n "$f" ] || continue
+              if git ls-files -u -- "$f" | awk '{print $3}' | grep -qx 2; then
+                git checkout --ours -- "$f" && git add -- "$f"
+              else
+                git rm -q -f -- "$f"
+              fi
+            done < /tmp/caf-conflicts.txt
+            if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+              git merge --abort || true
+              echo "::error::Konflik merge CAF tidak terselesaikan otomatis."; exit 1
+            fi
+            git commit -q --no-edit
+          fi
+          for P in $CIP_KEEP_TREE; do
+            git cat-file -e "$PRE:$P" 2>/dev/null || continue
+            ADDED="$(git diff --no-renames --name-only --diff-filter=A "$PRE" HEAD -- "$P" || true)"
+            if [ -n "$ADDED" ]; then echo "$ADDED" | xargs -r git rm -q -f --; fi
+            git checkout "$PRE" -- "$P"
+          done
+          if ! git diff --cached --quiet; then
+            echo "== File dikembalikan ke versi tree: $(git diff --cached --name-only | wc -l) =="
+            git diff --cached --name-only | head -40
+            git commit -q -m "Keep tree version for vendor-customized paths (CAF merge)"
+          fi
+          MARK="$(git diff "$PRE" HEAD -- '*.c' '*.h' '*.S' '*Makefile*' '*Kconfig*' '*.dtsi' '*.dts' | grep -E '^\+(<<<<<<<|>>>>>>>) ' | head -20 || true)"
+          if [ -n "$MARK" ]; then echo "$MARK"; echo "::error::Penanda konflik baru tertinggal setelah merge CAF"; exit 1; fi
+          echo "CAF_MERGED=ya" >> "$GITHUB_ENV"
+          echo "== Sesudah merge CAF =="
+          grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION) ' Makefile
+          git diff --shortstat "$PRE" HEAD || true
+          echo "::notice::Tag CAF ${CAF_NAME} @ $(git rev-parse --short=8 "$CAF_REF") di-merge ke tree"
+
+
+      - name: Verifikasi merge CAF (LA.UM)
+        if: ${{ env.CAF_MERGE == 'true' }}
+        working-directory: kernel
+        run: |
+          set -eo pipefail
+          [ -n "${CAF_COMMIT:-}" ] || { echo "::error::CAF_COMMIT kosong: langkah merge CAF tidak menghasilkan commit tag"; exit 1; }
+          echo "Tag diminta (caf_tag)  : ${CAF_TAG}"
+          echo "Tag yang dipakai       : ${CAF_TAG_USED:-?}"
+          echo "Commit tag             : ${CAF_COMMIT}"
+          REQ="${CAF_TAG%.0}"; GOT="${CAF_TAG_USED:-}"; GOT="${GOT%.0}"
+          [ "$REQ" = "$GOT" ] || { echo "::error::tag yang di-merge (${CAF_TAG_USED:-?}) tidak sama dengan yang diminta (${CAF_TAG})"; exit 1; }
+          git merge-base --is-ancestor "$CAF_COMMIT" HEAD \
+            || { echo "::error::commit tag ${CAF_TAG} (${CAF_COMMIT:0:8}) TIDAK ada di riwayat tree: merge CAF tidak terjadi"; exit 1; }
+          echo "OK      ${CAF_TAG} (${CAF_COMMIT:0:8}) ada di riwayat tree"
+          echo "== Merge commit CAF di riwayat =="
+          git log --merges -n 3 --format='%h %s' --grep='(CAF)' || true
+          # Riwayat sudah memuat tag, tetapi isi file di area vendor sengaja dipertahankan dari tree (CIP_KEEP_TREE) dan konflik memakai -X ours.
+          echo "== Selisih isi vs tag CAF di area vendor yang dipertahankan dari tree (informasi) =="
+          git diff --shortstat "$CAF_COMMIT" HEAD -- $CIP_KEEP_TREE || true
+          {
+            echo "### CAF / LA.UM"
+            echo "- tag: \`${CAF_TAG_USED}\` @ \`${CAF_COMMIT:0:8}\` (status merge: \`${CAF_MERGED:-?}\`)"
+            echo "- riwayat git memuat tag ini: ya"
+            echo "- catatan: area vendor (\`drivers/soc/qcom\`, \`gpu/msm\`, \`techpack\`, \`dts\`, \`kernel/sched\`, dll.) isinya tetap versi tree, bukan versi tag"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::Merge CAF ${CAF_TAG} terverifikasi di riwayat git"
 
       - name: Cek commit source terbaru (f2fs, BFQ, kyber, BBR, mm/vmscan, Simple LMK) ada di tree (informasi)
         working-directory: kernel
