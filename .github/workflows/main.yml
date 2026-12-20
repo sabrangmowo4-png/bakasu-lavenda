@@ -2185,6 +2185,36 @@ jobs:
           #
           # It also keeps the KSU commit SHA free of the "-dirty" suffix.
           #
+          # --- fix note (selinux_hide_expand.sh) ---------------------------------
+          # The original version of this script applied all 6 guards as one literal
+          # unified diff. Hunks 1-5 (the blocked-context table, my_write_context,
+          # my_write_access, and ksu_handle_selinux_setprocattr) sit near the top of
+          # selinux_hide_auto.c and only ever drift by a uniform line offset when
+          # BakaSU pulls in upstream KernelSU commits, so `patch` still applies them
+          # with --fuzz=0 (just a reported offset).
+          #
+          # Hunk 6 (the ksu_handle_selinux_inode_setxattr guard) is different: BakaSU
+          # has repeatedly rewritten the body of that function itself (kallsyms symbol
+          # resolution, the "re-add fallback for is_original_xxx failed" commit,
+          # backup-policy sid fixes, etc.), so the 3 lines of context the hunk needs
+          # right before "sbsec = ksu_selinux_superblock(inode->i_sb);" no longer match
+          # verbatim, even with a correct offset - that's the
+          #   Hunk #6 FAILED at 554.
+          #   1 out of 6 hunks FAILED
+          # failure from the "Perluas selinux_hide BakaSU" CI step. A context patch
+          # can't survive that kind of internal rewrite, only a positional one can.
+          #
+          # So hunk 6 has been pulled out of the unified diff below and is now applied
+          # by apply_inode_setxattr_guard() with a small embedded Python helper that
+          # anchors on two things that don't change across BakaSU's rewrites: the
+          # ksu_handle_selinux_inode_setxattr() definition, and the
+          # "sbsec = ksu_selinux_superblock(inode->i_sb);" line inside it. It inserts
+          # the guard immediately before that line regardless of what BakaSU put in
+          # between, and is idempotent/revertible the same way the patch-based hunks
+          # are (checked by the presence of the guard's call to
+          # ksu_selinux_hide_blocked_context(value, size) inside that function body).
+          # -------------------------------------------------------------------------
+          #
           # Usage:
           #   scripts/patch/selinux_hide_expand.sh [--check|--revert] <tree>
           #
@@ -2245,6 +2275,10 @@ jobs:
               echo "error: patch is required to apply the changes" >&2
               exit 1
           fi
+          if ! command -v python3 >/dev/null 2>&1; then
+              echo "error: python3 is required to apply the inode_setxattr guard" >&2
+              exit 1
+          fi
 
           KDIR=$(cd "$KDIR" && pwd -P)
           KSU_ROOT=
@@ -2269,9 +2303,16 @@ jobs:
               exit 1
           fi
 
-          PATCH_FILE=$(mktemp "${TMPDIR:-/tmp}/selinux_hide_patch.XXXXXX")
-          trap 'rm -f "$PATCH_FILE"' EXIT
+          SELINUX_HIDE_AUTO_C="$KSU_ROOT/kernel/feature/selinux_hide/selinux_hide_auto.c"
 
+          PATCH_FILE=$(mktemp "${TMPDIR:-/tmp}/selinux_hide_patch.XXXXXX")
+          ANCHOR_SCRIPT=$(mktemp "${TMPDIR:-/tmp}/selinux_hide_anchor.XXXXXX.py")
+          trap 'rm -f "$PATCH_FILE" "$ANCHOR_SCRIPT"' EXIT
+
+          # Hunks 1-5 only: Kbuild SHA fix, the blocked-context table, my_write_context
+          # (both call sites), my_write_access, and ksu_handle_selinux_setprocattr.
+          # The former hunk 6 (ksu_handle_selinux_inode_setxattr) is applied separately
+          # by apply_inode_setxattr_guard(), see the fix note above.
           cat > "$PATCH_FILE" <<'EOF'
           diff --git a/kernel/Kbuild b/kernel/Kbuild
           index b637cd8e..08b27cdb 100644
@@ -2395,22 +2436,81 @@ jobs:
                }
            
                new = prepare_creds();
-          @@ -484,6 +554,14 @@ int __nocfi ksu_handle_selinux_inode_setxattr(struct dentry *dentry, const char
-           #endif
-                   goto call_orig;
-           
-          +    // App Zygote NETLINK_SELINUX socket context probes reach this hook via
-          +    // setxattr("/proc/self/fd/<fd>", "security.selinux", ...). Hide privileged
-          +    // contexts as nonexistent before validating against the backup policy,
-          +    // otherwise contexts present in the original ROM policy (e.g. adbroot)
-          +    // still yield EACCES and disclose their existence.
-          +    if (ksu_selinux_hide_blocked_context(value, size))
-          +        return -EINVAL;
-          +
-               sbsec = ksu_selinux_superblock(inode->i_sb);
-           #ifdef SBLABEL_MNT
-               if (!(sbsec->flags & SBLABEL_MNT))
           EOF
+
+          # Anchor-based insertion for ksu_handle_selinux_inode_setxattr(): finds the
+          # function by its definition (regardless of which of the three
+          # LINUX_VERSION_CODE signature variants is active) and inserts the guard
+          # directly before the "sbsec = ksu_selinux_superblock(inode->i_sb);" line
+          # inside that function body, wherever BakaSU's own rewrites have put it.
+          cat > "$ANCHOR_SCRIPT" <<'PYEOF'
+          import re, sys
+
+          path, mode = sys.argv[1], sys.argv[2]
+          text = open(path, encoding="utf-8").read()
+
+          MARKER = "ksu_selinux_hide_blocked_context(value, size)"
+          GUARD = (
+              "    // App Zygote NETLINK_SELINUX socket context probes reach this hook via\n"
+              "    // setxattr(\"/proc/self/fd/<fd>\", \"security.selinux\", ...). Hide privileged\n"
+              "    // contexts as nonexistent before validating against the backup policy,\n"
+              "    // otherwise contexts present in the original ROM policy (e.g. adbroot)\n"
+              "    // still yield EACCES and disclose their existence.\n"
+              "    if (" + MARKER + ")\n"
+              "        return -EINVAL;\n\n"
+          )
+
+          def_re = re.compile(
+              r"int __nocfi ksu_handle_selinux_inode_setxattr\([^;{]*?\)\s*\n(?:#(?:elif|else)[^\n]*\n"
+              r"int __nocfi ksu_handle_selinux_inode_setxattr\([^;{]*?\)\s*\n)*#?(?:endif\s*\n)?\{",
+              re.S,
+          )
+          m = def_re.search(text)
+          if not m:
+              print("ANCHOR_NOT_FOUND: ksu_handle_selinux_inode_setxattr() definition not found")
+              sys.exit(2)
+          body_start = m.end()
+
+          end_re = re.compile(r"\n\}", re.S)
+          e = end_re.search(text, body_start)
+          if not e:
+              print("ANCHOR_NOT_FOUND: end of ksu_handle_selinux_inode_setxattr() not found")
+              sys.exit(2)
+          body_end = e.start()
+          body = text[body_start:body_end]
+
+          if mode == "check":
+              present = MARKER in body
+              print("GUARD_PRESENT" if present else "GUARD_ABSENT")
+              sys.exit(0 if present else 1)
+
+          if mode == "revert":
+              if MARKER not in body:
+                  print("nothing to revert")
+                  sys.exit(0)
+              new_body = body.replace(GUARD, "", 1)
+              if new_body == body:
+                  print("ANCHOR_NOT_FOUND: guard text not found verbatim for revert")
+                  sys.exit(2)
+              open(path, "w", encoding="utf-8").write(text[:body_start] + new_body + text[body_end:])
+              print("reverted")
+              sys.exit(0)
+
+          # mode == apply
+          if MARKER in body:
+              print("already applied")
+              sys.exit(0)
+
+          anchor_re = re.compile(r"[ \t]*sbsec = ksu_selinux_superblock\(inode->i_sb\);\n")
+          am = anchor_re.search(body)
+          if not am:
+              print("ANCHOR_NOT_FOUND: sbsec = ksu_selinux_superblock(inode->i_sb); not found inside the function")
+              sys.exit(2)
+
+          new_body = body[:am.start()] + GUARD + body[am.start():]
+          open(path, "w", encoding="utf-8").write(text[:body_start] + new_body + text[body_end:])
+          print("applied")
+          PYEOF
 
           dry_run() {
               local direction=$1
@@ -2421,45 +2521,84 @@ jobs:
               fi
           }
 
+          anchor_guard() {
+              # $1 = check|apply|revert ; prints ANCHOR_NOT_FOUND/GUARD_* lines on stdout
+              python3 "$ANCHOR_SCRIPT" "$SELINUX_HIDE_AUTO_C" "$1"
+          }
+
           backup_opts=(-b -z .selinux_hide.bak)
+
           if [ "$MODE" = check ]; then
-              if dry_run reverse; then
+              patch_reverse_ok=0; patch_forward_ok=0
+              dry_run reverse && patch_reverse_ok=1
+              dry_run forward && patch_forward_ok=1
+              guard_present=0
+              anchor_guard check >/dev/null 2>&1 && guard_present=1
+
+              if [ "$patch_reverse_ok" = 1 ] && [ "$guard_present" = 1 ]; then
                   echo "check: guards are fully applied in $KSU_ROOT"
                   exit 0
               fi
-              if dry_run forward; then
+              if [ "$patch_forward_ok" = 1 ] && [ "$guard_present" = 0 ]; then
                   echo "check: guards are not applied in $KSU_ROOT"
                   exit 1
               fi
               echo "check: tree does not match the expected patched or unpatched state" >&2
+              echo "       (unified-diff hunks: $([ "$patch_reverse_ok" = 1 ] && echo applied || { [ "$patch_forward_ok" = 1 ] && echo "not applied" || echo "mismatched"; }); inode_setxattr guard: $([ "$guard_present" = 1 ] && echo present || echo absent))" >&2
               exit 1
           fi
 
           if [ "$MODE" = apply ]; then
+              cp -f "$SELINUX_HIDE_AUTO_C" "$SELINUX_HIDE_AUTO_C.selinux_hide.bak"
+
+              already_patch=0
               if dry_run reverse; then
+                  already_patch=1
+              elif ! dry_run forward; then
+                  echo "error: patch does not apply cleanly; the tree may already be partially patched" >&2
+                  exit 1
+              else
+                  patch -p1 -d "$KSU_ROOT" --batch --fuzz=0 --forward "${backup_opts[@]}" < "$PATCH_FILE"
+              fi
+
+              guard_out=$(anchor_guard apply) || {
+                  echo "error: $guard_out" >&2
+                  exit 1
+              }
+
+              if [ "$already_patch" = 1 ] && [ "$guard_out" = "already applied" ]; then
                   echo "already applied; nothing to do"
                   exit 0
               fi
-              if ! dry_run forward; then
-                  echo "error: patch does not apply cleanly; the tree may already be partially patched" >&2
-                  exit 1
-              fi
-              patch -p1 -d "$KSU_ROOT" --batch --fuzz=0 --forward "${backup_opts[@]}" < "$PATCH_FILE"
               echo "applied; rebuild the kernel and flash it"
               exit 0
           fi
 
+          # MODE = revert
+          cp -f "$SELINUX_HIDE_AUTO_C" "$SELINUX_HIDE_AUTO_C.selinux_hide.bak"
+
+          reverted_anything=0
+
           if dry_run reverse; then
               patch -R -p1 -d "$KSU_ROOT" --batch --fuzz=0 --forward "${backup_opts[@]}" < "$PATCH_FILE"
+              reverted_anything=1
+          elif ! dry_run forward; then
+              echo "error: patch cannot be reverted cleanly; the tree may have local changes" >&2
+              exit 1
+          fi
+
+          guard_out=$(anchor_guard revert) || {
+              echo "error: $guard_out" >&2
+              exit 1
+          }
+          [ "$guard_out" = "reverted" ] && reverted_anything=1
+
+          if [ "$reverted_anything" = 1 ]; then
               echo "reverted; rebuild the kernel and flash it"
               exit 0
           fi
-          if dry_run forward; then
-              echo "not applied; nothing to do"
-              exit 0
-          fi
-          echo "error: patch cannot be reverted cleanly; the tree may have local changes" >&2
-          exit 1
+          echo "not applied; nothing to do"
+          exit 0
           SELHIDE_SH_EOF
           chmod +x /tmp/selinux_hide_expand.sh
           K="$PWD/KernelSU"
