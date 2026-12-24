@@ -1,17 +1,17 @@
 name: Lavender Kernel 4.19 - BakaSU + NoMount + CIP + BBR + BORE + Maple
 
 # Simpan file ini di: .github/workflows/bakasu-lavender.yml
-# Versi LAVENDER (Redmi Note 7, SDM660) dari workflow whyred BakaSU 35348: sumber, BakaSU (commit otomatis sesuai versionCode 35348), SUSFS Jack (patch 10), NoMount, CIP, Maya, clang 24.0.1
+# Versi LAVENDER (Redmi Note 7, SDM660) dari workflow whyred BakaSU 35350: sumber, BakaSU (commit otomatis sesuai versionCode 35350), SUSFS Jack (patch 10), NoMount, CIP, Maya, clang 24.0.1
 # dan semua langkah lain IDENTIK. Yang berbeda hanya: defconfig (vendor/lavender-perf_defconfig), nama kernel (Aegis), LTO default thin
 # (sama dengan defconfig lavender), packaging AnyKernel3 (BLOCK/IS_SLOT_DEVICE=auto seperti zip lavender), nama zip/release.
 # CATATAN: workflow_dispatch dibatasi 25 input oleh GitHub; susfs_kernel_patch dipindah jadi nilai tetap di env (SUSFS_KERNEL_PATCH) untuk memberi tempat input maya_mem_commits.
 # Jalankan dari tab Actions -> "Lavender Kernel 4.19 - BakaSU + NoMount + CIP" -> Run workflow
 #
 # Metode root : BakaSU (Baka-SU/BakaSU) built-in (CONFIG_KSU=y), mode "SUSFS Inline Hook". Manager: APK com.resukisu.resukisu
-#               v1.0.0 (versionCode 35348; ksud di APK = 1.0.0-7-gfa2d5e6d, UAPI 7), sertifikat "ReSukiSU" size 0x377 sha256 d3469712...
-#               (dibaca langsung dari blok tanda tangan APK BakaSU_v1.0.0_35348-arm64-v8a-release.apk: SAMA dengan APK 35285-35346).
-#               ksu_ref default = KOSONG: selama ksu_version_code = 35348, workflow memakai commit sumber yang tertanam di APK
-#               (KSU_APK_COMMIT = fa2d5e6d, dari versi ksud 1.0.0-7-gfa2d5e6d). Untuk versionCode lain dipilih commit ke-N
+#               v1.0.0 (versionCode 35350; ksud di APK = 1.0.0-9-ged005f8d, UAPI 7), sertifikat "ReSukiSU" size 0x377 sha256 d3469712...
+#               (dibaca langsung dari blok tanda tangan APK BakaSU_v1.0.0_35350-arm64-v8a-release.apk: SAMA dengan APK 35285-35346).
+#               ksu_ref default = KOSONG: selama ksu_version_code = 35350, workflow memakai commit sumber yang tertanam di APK
+#               (KSU_APK_COMMIT = ed005f8d, dari versi ksud 1.0.0-9-ged005f8d). Untuk versionCode lain dipilih commit ke-N
 #               (35292 + jumlah commit sejak baseline 6a9851e), diverifikasi dengan hitungan commit; bila tidak ketemu, pakai ujung branch + peringatan.
 #               Sebelumnya: 35346 (477ae3f9), 35308 (v4.2.0-rc3), 903493e7c81f (35300, #692), 8f80c06 (35294, #688), 44011d7 (35293), 6a9851e06ef5 (35292).
 #               Riwayat sejak 57b2db6 (35285): cac1e79 (35286, terjemahan) -> 4ca505a (35287, "kernel: re-add fallback for
@@ -23,8 +23,8 @@ name: Lavender Kernel 4.19 - BakaSU + NoMount + CIP + BBR + BORE + Maple
 #               Perbaikan SELinux sebelumnya (de80463b "fix regression of more than one sid target one context", fix "detection point
 #               caused by susfs skip commits") sudah ada di riwayat. Gerbang di Setup BakaSU memastikan SEMUA perbaikan itu ikut.
 #               Kosongkan ksu_ref untuk memakai ujung branch terbaru.
-#               Versi driver: angka KSU_VERSION dipaksa = versionCode manager (ksu_version_code = 35348) lewat variabel make
-#               (KSU_VERSION=35348) TANPA mengubah/commit apa pun di KernelSU/. Nama versi driver = <tag terdekat, mis. v1.0.0>-<hash upstream 8 huruf>,
+#               Versi driver: angka KSU_VERSION dipaksa = versionCode manager (ksu_version_code = 35350) lewat variabel make
+#               (KSU_VERSION=35350) TANPA mengubah/commit apa pun di KernelSU/. Nama versi driver = <tag terdekat, mis. v1.0.0>-<hash upstream 8 huruf>,
 #               repo KernelSU/ tidak pernah dirty. Langkah "Verifikasi versi" menggagalkan build bila angka/nama/kebersihan tidak cocok.
 # SELinux     : gerbang SELinux BakaSU (bukan langkah multisu) + selinux_hide_expand.sh tertanam (env SELINUX_HIDE_EXPAND); hanya Kbuild dan
 #               selinux_hide_auto.c di KernelSU/ yang berubah, tanpa commit lokal.
@@ -63,7 +63,7 @@ on:
   workflow_dispatch:
     inputs:
       ksu_ref:
-        description: "Hash commit / tag / branch BakaSU (Baka-SU/BakaSU). KOSONG (default) = otomatis: commit yang tertanam di APK (fa2d5e6d) untuk ksu_version_code 35348, atau commit yang versionCode-nya sama dengan ksu_version_code; bila tidak ditemukan, memakai ujung branch dengan peringatan. Isi hash untuk memaksa commit tertentu."
+        description: "Hash commit / tag / branch BakaSU (Baka-SU/BakaSU). KOSONG (default) = otomatis: commit yang tertanam di APK (ed005f8d) untuk ksu_version_code 35350, atau commit yang versionCode-nya sama dengan ksu_version_code; bila tidak ditemukan, memakai ujung branch dengan peringatan. Isi hash untuk memaksa commit tertentu."
         default: ""
         required: false
         type: string
@@ -76,8 +76,8 @@ on:
         type: boolean
         default: true
       ksu_version_code:
-        description: "versionCode manager BakaSU yang dipakai. Default 35348 = APK BakaSU_v1.0.0_35348."
-        default: "35348"
+        description: "versionCode manager BakaSU yang dipakai. Default 35350 = APK BakaSU_v1.0.0_35350."
+        default: "35350"
         required: false
         type: string
       kernel_repo:
@@ -210,11 +210,11 @@ env:
   # selinux_hide_expand.sh (tertanam di langkah 'Perluas selinux_hide'): guard konteks privileged + tanpa -dirty. 'false' untuk mematikan.
   SELINUX_HIDE_EXPAND: "true"
   KSU_SYNC_VERSION: ${{ inputs.ksu_sync_version == false && 'false' || 'true' }}
-  KSU_VERSION_CODE: ${{ inputs.ksu_version_code || '35348' }}
-  # Identitas manager BakaSU v1.0.0 versionCode 35348 (diekstrak dari APK: com.resukisu.resukisu, sertifikat v2 ReSukiSU size 0x377 sha256 d3469712...; sama dengan APK 35285-35346)
-  # Commit sumber yang tertanam di ksud APK 35348 (versi ksud 1.0.0-7-gfa2d5e6d, UAPI 7). Dipakai sebagai pin otomatis bila ksu_ref kosong.
-  KSU_APK_CODE: "35348"
-  KSU_APK_COMMIT: "fa2d5e6d"
+  KSU_VERSION_CODE: ${{ inputs.ksu_version_code || '35350' }}
+  # Identitas manager BakaSU v1.0.0 versionCode 35350 (diekstrak dari APK: com.resukisu.resukisu, sertifikat v2 ReSukiSU size 0x377 sha256 d3469712...; sama dengan APK 35285-35346)
+  # Commit sumber yang tertanam di ksud APK 35350 (versi ksud 1.0.0-9-ged005f8d, UAPI 7). Dipakai sebagai pin otomatis bila ksu_ref kosong.
+  KSU_APK_CODE: "35350"
+  KSU_APK_COMMIT: "ed005f8d"
   KSU_APK_UAPI: "7"
   KSU_MANAGER_PKG: com.resukisu.resukisu
   KSU_MANAGER_CERT_SIZE: "0x377"
@@ -312,7 +312,7 @@ jobs:
       - name: Install dependensi
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y device-tree-compiler --no-install-recommends \
             bc bison flex libssl-dev libelf-dev ccache zip unzip \
             lz4 cpio xz-utils python3 curl git lld \
             gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
@@ -1953,7 +1953,7 @@ jobs:
           echo "Branch bawaan repo: ${BR:-?}"
           if [ -z "$KSU_REF" ]; then
             KSU_REF_NOTE="ujung branch ${BR:-bawaan} (commit terbaru)"
-            # Pin 1 (utama): commit sumber yang tertanam di APK manager (ksud 1.0.0-7-gfa2d5e6d). Berlaku bila ksu_version_code = versionCode APK itu.
+            # Pin 1 (utama): commit sumber yang tertanam di APK manager (ksud 1.0.0-9-ged005f8d). Berlaku bila ksu_version_code = versionCode APK itu.
             PINNED=0
             if [ "$KSU_VERSION_CODE" = "$KSU_APK_CODE" ] && [ -n "$KSU_APK_COMMIT" ] \
                && git -C KernelSU rev-parse -q --verify "${KSU_APK_COMMIT}^{commit}" >/dev/null \
@@ -2077,7 +2077,7 @@ jobs:
             if [ "$((35292 + N_NEW))" = "$KSU_VERSION_CODE" ]; then
               :
             elif [ "$KSU_VERSION_CODE" = "$KSU_APK_CODE" ] && [ "${BASE:0:8}" = "${KSU_APK_COMMIT:0:8}" ]; then
-              echo "::notice::HEAD ${BASE:0:8} = commit sumber di APK manager ${KSU_APK_CODE} (ksud 1.0.0-7-g${KSU_APK_COMMIT}); hitungan commit ($((35292 + N_NEW))) hanya perkiraan dan tidak dipakai"
+              echo "::notice::HEAD ${BASE:0:8} = commit sumber di APK manager ${KSU_APK_CODE} (ksud 1.0.0-9-g${KSU_APK_COMMIT}); hitungan commit ($((35292 + N_NEW))) hanya perkiraan dan tidak dipakai"
             else
               echo "::warning::ksu_version_code (${KSU_VERSION_CODE}) beda dari perkiraan riwayat git ($((35292 + N_NEW))). Cocokkan dengan versionCode APK manager yang Anda pasang."
             fi
@@ -2127,7 +2127,7 @@ jobs:
             echo "(nama paket ${KSU_MANAGER_PKG} tidak muncul di kernel/; wajar bila driver hanya memeriksa tanda tangan)"
           fi
 
-          # 3) Versi: samakan angka versi driver dengan versionCode manager (APK BakaSU v1.0.0 = 35348).
+          # 3) Versi: samakan angka versi driver dengan versionCode manager (APK BakaSU v1.0.0 = 35350).
           CODE="$KSU_VERSION_CODE"
           case "$CODE" in ''|*[!0-9]*) echo "::error::ksu_version_code harus angka (dapat: '$CODE')"; exit 1 ;; esac
           VPAT='(^|[[:space:]])(override[[:space:]]+)?KSU_VERSION[[:space:]]*[:?]?=|DKSU_VERSION='
@@ -2668,7 +2668,7 @@ jobs:
                new = prepare_creds();
           EOF
 
-          # BakaSU fa2d5e6d (e5445ab1 "set fallback version to v1.0.0") mengganti nilai fallback KSU_TAG_NAME di Kbuild dari "v4.1.0"
+          # BakaSU ed005f8d (e5445ab1 "set fallback version to v1.0.0") mengganti nilai fallback KSU_TAG_NAME di Kbuild dari "v4.1.0"
           # ke "v1.0.0". Baris itu adalah konteks hunk 1; samakan konteks patch dengan isi Kbuild yang ada supaya cocok di kedua versi.
           if grep -q 'echo "v1\.0\.0")' "$KSU_ROOT/kernel/Kbuild" 2>/dev/null; then
             sed -i 's/echo "v4\.1\.0")/echo "v1.0.0")/' "$PATCH_FILE"
@@ -3709,6 +3709,15 @@ jobs:
           fi
           git grep -n 'default-const-init-unsafe' -- . ':!*Makefile*' ':!*.mk' | head -5 || true
 
+      - name: Verifikasi dukungan OC/UC, ZRAM resize, UV/OV di tree
+        working-directory: kernel
+        run: |
+          BAD=0
+          for p in overclock.cpu overclock.gpu underclock.cpu zram.resize qcom,custom-voltage-reduce qcom,custom-voltage-increase; do
+            if git grep -qF "$p" -- init drivers arch/arm64 kernel mm include; then echo "OK      $p"; else echo "::error::source tidak mendukung $p; opsi menu itu tidak akan berfungsi"; BAD=1; fi
+          done
+          [ "$BAD" = 0 ] || exit 1
+
       - name: Build kernel
         working-directory: kernel
         # Nilai input dilewatkan lewat env (bukan ${{ }} di dalam run): blok run yang memuat ekspresi dibatasi 21000 karakter.
@@ -4444,11 +4453,11 @@ jobs:
 
           # Pakai Image.gz-dtb jika ada, kalau tidak gabungkan Image.gz + dtb
           if [ -f "$BOOT/Image.gz-dtb" ]; then
-            cp "$BOOT/Image.gz-dtb" ak3/Image.gz-dtb
+            cp "$BOOT/Image.gz-dtb" /tmp/Image.gz-dtb
           elif [ -f "$BOOT/Image.gz" ]; then
             DTBS=$(find kernel/out/arch/arm64/boot/dts -name '*lavender*.dtb' | sort)
             [ -n "$DTBS" ] || { echo "DTB lavender tidak ditemukan"; exit 1; }
-            cat "$BOOT/Image.gz" $DTBS > ak3/Image.gz-dtb
+            cat "$BOOT/Image.gz" $DTBS > /tmp/Image.gz-dtb
           else
             echo "Kernel image tidak ditemukan"; exit 1
           fi
@@ -4479,6 +4488,13 @@ jobs:
           sed -i '/^dump_boot;/,/^write_boot;/{/^dump_boot;/b;/^write_boot;/b;d}' ak3/anykernel.sh
           if grep -Eq 'tuna|cpuctl' ak3/anykernel.sh; then echo "::error::contoh edit ramdisk AnyKernel3 masih ada"; grep -En 'tuna|cpuctl' ak3/anykernel.sh; exit 1; fi
 
+      - name: Ambil installer-lavender.zip
+        uses: actions/checkout@v5
+        with:
+          path: installer-src
+          sparse-checkout: installer-lavender.zip
+          sparse-checkout-cone-mode: false
+
       - name: Buat zip
         id: pack
         run: |
@@ -4492,17 +4508,37 @@ jobs:
           # GitHub mengubah nama aset non-ASCII, jadi nama file zip memakai romaji
           ZNAME="$(printf '%s' "${{ inputs.kernel_name }}" | sed 's/かいぜん/Kaizen/g' | LC_ALL=C tr -cd 'A-Za-z0-9._-')"
           ZIP="${ZNAME:-kernel}-${VER}${CIPV:+-$CIPV}-${STV}-lavender-BakaSU-${KSU_LABEL}$([ "$NOMOUNT_ENABLE" = true ] && echo -NoMount)$([ "$SUSFS_ENABLE" = true ] && echo "-SUSFS-${SUSFS_VER:-}")$([ "$FGP_ENABLE" = true ] && echo -fgp)$([ "$MAPLE_ENABLE" = true ] && echo -Maple)-LTO-${LTO_FINAL:-none}-$(date +%Y%m%d-%H%M).zip"
-          (cd ak3 && zip -r9 "../$ZIP" . -x '*.git*')
-          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
-          sha256sum "$ZIP"
+          [ -f installer-src/installer-lavender.zip ] || { echo "::error::installer-lavender.zip belum di-upload ke root repo"; exit 1; }
+          unzip -qo installer-src/installer-lavender.zip -d installer-src
+          # Kernel dan dtb dipisah agar energy model / UV / OV bisa dipatch saat flash
+          cp kernel/out/arch/arm64/boot/Image.gz ak3/Image.gz
+          python3 installer-src/installer/splitdtb.py ak3/Image.gz /tmp/Image.gz-dtb ak3/kdtb
+          for d in ak3/kdtb/*.dtb; do
+            for n in 179c4000 179c8000; do
+              fdtget -l "$d" "/soc/cprh-ctrl@$n/thread@0" 2>/dev/null | grep -qx regulator || { echo "::error::node cprh-ctrl@$n tidak ada di $d; UV/OV tidak bisa dipakai"; exit 1; }
+            done
+          done
+          ZIP="${ZIP%.zip}"
+          bash installer-src/installer/pack.sh ak3 "$ZIP"
+          echo "zip_interactive=$ZIP-interactive.zip" >> "$GITHUB_OUTPUT"
+          echo "zip_aroma=$ZIP-aroma.zip" >> "$GITHUB_OUTPUT"
+          sha256sum "$ZIP"-*.zip
 
-      - name: Upload artifact
+      - name: Upload artifact (interactive)
         # Bila kuota artifact GitHub penuh, langkah ini gagal; zip tetap sampai lewat GitHub Release (input release).
         continue-on-error: true
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ steps.pack.outputs.zip }}
-          path: ${{ steps.pack.outputs.zip }}
+          name: ${{ steps.pack.outputs.zip_interactive }}
+          path: ${{ steps.pack.outputs.zip_interactive }}
+
+      - name: Upload artifact (aroma)
+        # Bila kuota artifact GitHub penuh, langkah ini gagal; zip tetap sampai lewat GitHub Release (input release).
+        continue-on-error: true
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.pack.outputs.zip_aroma }}
+          path: ${{ steps.pack.outputs.zip_aroma }}
 
       - name: Upload .config hasil build (untuk dibandingkan dengan kernel lain)
         if: always()
@@ -4537,7 +4573,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="lavender-$(date +%Y%m%d-%H%M)"
-          gh release create "$TAG" "${{ steps.pack.outputs.zip }}" \
+          gh release create "$TAG" "${{ steps.pack.outputs.zip_interactive }}" "${{ steps.pack.outputs.zip_aroma }}" \
             --repo "${{ github.repository }}" \
             --title "${{ inputs.kernel_name }} $TAG" \
             --notes "Versi source: st${ST_VERSION}. Maya Kernel cherry-pick: ${MAYA_MERGE}. LTO: ${LTO_FINAL:-none}. Kernel lavender dari ${{ inputs.kernel_repo }} (${{ inputs.kernel_branch }}) + upstream CIP merge: ${CIP_MERGED:-tidak} ${CIP_COMMIT:+@ ${CIP_COMMIT:0:8}} + BakaSU ${KSU_LABEL:-$KSU_REF} @ ${KSU_COMMIT:0:8} (SELinux: ${KSU_SEL_NOTE}, hook: ${KSU_HOOK_MODE}) + NoMount: ${NOMOUNT_ENABLE} (${NOMOUNT_TAG}, built-in) + SUSFS: ${SUSFS_ENABLE} (${SUSFS_VER:-tidak}, sisi-KernelSU: ${SUSFS_GLUE:-tidak}) + fgetpriority: ${FGP_ENABLE} (${FGP_COMMIT:0:8}, built-in) + Maple I/O: ${MAPLE_ENABLE}. Maya memory tuning + backport CodeLinaro 5.15 (mmcc, qmi, dwc3): ${MAYA_MEM_PICKED:-0} commit; CRYPTO_LZO (LZO-RLE zram): ${LZO_RLE:-0}. Versi driver ${KSU_DRV_VERSION} = manager versionCode ${KSU_MGR_CODE}. Manager: BakaSU v1.0.0 (com.resukisu.resukisu, versionCode ${KSU_MGR_CODE}) dari https://github.com/Baka-SU/BakaSU; sertifikat manager diperiksa terhadap driver."
