@@ -1,19 +1,19 @@
 name: Lavender Kernel 4.19 - BakaSU + NoMount + CIP + BBR + BORE + Maple
 
 # Simpan file ini di: .github/workflows/bakasu-lavender.yml
-# LAVENDER (Redmi Note 7, SDM660), disamakan dengan workflow whyred BakaSU 35353: BakaSU 591cb528, SUSFS Jack (11), NoMount v2.4.0,
+# LAVENDER (Redmi Note 7, SDM660), disamakan dengan workflow whyred BakaSU 35366: BakaSU fb554f32, SUSFS Jack (11), NoMount v2.4.0,
 # CIP, CAF, Maya, re-noroi (ROCCET + BPF + lz4 1.11.1 + 118 perbaikan), BBRv3, ADIOS, Baseband-guard, Reflex, Samsung SSG, BORE, Maple.
 # Yang berbeda hanya: defconfig (vendor/lavender-perf_defconfig), LTO default thin, ccache, packaging AnyKernel3 (lavender),
 # nama zip/release.
 # WAJIB ada di root repo tempat workflow ini dijalankan: bbrv3-whyred.patch (dipakai juga oleh lavender, source-nya sama) dan adios.c.
-# Manager: APK BakaSU v1.0.0 versionCode 35353.
+# Manager: APK BakaSU v1.0.0 versionCode 35366.
 # Jalankan dari tab Actions -> "Lavender Kernel 4.19 - BakaSU + NoMount + CIP + BBR + BORE + Maple" -> Run workflow
 
 on:
   workflow_dispatch:
     inputs:
       ksu_ref:
-        description: "Hash commit / tag / branch BakaSU (Baka-SU/BakaSU). KOSONG (default) = otomatis: commit yang tertanam di APK (591cb528) untuk ksu_version_code 35353, atau commit yang versionCode-nya sama dengan ksu_version_code; bila tidak ditemukan, memakai ujung branch dengan peringatan. Isi hash untuk memaksa commit tertentu."
+        description: "Hash commit / tag / branch BakaSU (Baka-SU/BakaSU). KOSONG (default) = otomatis: commit yang tertanam di APK (fb554f32) untuk ksu_version_code 35366, atau commit yang versionCode-nya sama dengan ksu_version_code; bila tidak ditemukan, memakai ujung branch dengan peringatan. Isi hash untuk memaksa commit tertentu."
         default: ""
         required: false
         type: string
@@ -26,8 +26,8 @@ on:
         type: boolean
         default: true
       ksu_version_code:
-        description: "versionCode manager BakaSU yang dipakai. Default 35353 = APK BakaSU_v1.0.0_35353."
-        default: "35353"
+        description: "versionCode manager BakaSU yang dipakai. Default 35366 = APK BakaSU_v1.0.0_35366."
+        default: "35366"
         required: false
         type: string
       kernel_repo:
@@ -44,7 +44,7 @@ on:
         default: true
       st_version:
         description: "Nomor versi source kernel (file localversion-st). KOSONG (default) = ikut nilai dari source asli (user-why-red) apa adanya, jadi selalu mengikuti commit terbaru mereka. Isi angka (mis. 21 = -st21) hanya untuk menimpa."
-        default: ""
+        default: "22"
         required: false
         type: string
       merge_maya:
@@ -161,15 +161,17 @@ env:
   # guard konteks privileged (ksu/magisk/lsposed/adbroot/kp, dll.) dari UID aplikasi + tanpa "-dirty" di KSU_COMMIT_SHA. 'false' untuk mematikan.
   SELINUX_HIDE_EXPAND: "true"
   KSU_SYNC_VERSION: ${{ inputs.ksu_sync_version == false && 'false' || 'true' }}
-  KSU_VERSION_CODE: ${{ inputs.ksu_version_code || '35353' }}
-  # Identitas manager BakaSU v1.0.0 versionCode 35353 (diekstrak dari APK 35353: com.resukisu.resukisu, sertifikat v2 ReSukiSU size 0x377 sha256 d3469712...; sama dengan APK 35285-35346)
-  # Commit sumber yang tertanam di ksud APK 35353 (versi ksud 1.0.0-12-g591cb528). Dipakai sebagai pin otomatis bila ksu_ref kosong.
-  KSU_APK_CODE: "35353"
-  KSU_APK_COMMIT: "591cb528"
+  KSU_VERSION_CODE: ${{ inputs.ksu_version_code || '35366' }}
+  # Identitas manager BakaSU v1.0.0 versionCode 35366 (diekstrak dari APK 35366: com.resukisu.resukisu, sertifikat v2 ReSukiSU size 0x377 sha256 d3469712...; sama dengan APK 35285-35366)
+  # Commit sumber yang tertanam di ksud APK 35366 (versi ksud 1.0.0-12-gfb554f32). Dipakai sebagai pin otomatis bila ksu_ref kosong.
+  KSU_APK_CODE: "35366"
+  KSU_APK_COMMIT: "fb554f32"
   KSU_APK_UAPI: "7"
   KSU_MANAGER_PKG: com.resukisu.resukisu
   KSU_MANAGER_CERT_SIZE: "0x377"
   KSU_MANAGER_CERT_SHA256: "d3469712b6214462764a1d8d3e5cbe1d6819a0b629791b9f4101867821f1df64"
+  # Ganti 'false' untuk build tanpa BORE 7.0.0 (bila bootloop/lag)
+  PORT_BORE7: 'true'
   ENABLE_MEMCG_PSI: ${{ inputs.enable_memcg_psi == true && 'true' || 'false' }}
   BBR_ENABLE: ${{ inputs.enable_bbr == false && 'false' || 'true' }}
   BORE_ENABLE: ${{ inputs.enable_bore == false && 'false' || 'true' }}
@@ -198,6 +200,7 @@ env:
   CIP_BRANCH: linux-4.19.y-cip
   # Kosong = ujung branch terbaru. Isi hash di sini untuk mengunci commit CIP (dulu input cip_commit, dipindah karena batas 25 input).
   CIP_PIN: ""
+  EXTRA_TAGS: "v4.19.325-cip138 v4.19-st22"
   # Area yang dikustomisasi vendor/Starlight: SETELAH merge dikembalikan ke versi tree. Perubahan CIP di sini ditulis untuk kode
   # upstream polos dan tidak cocok dengan kode tree (terbukti: schedutil up/down_rate_limit_us, glink chinfo, mbcache e_flags).
   CIP_KEEP_TREE: "kernel/sched drivers/rpmsg include/linux/rpmsg.h include/linux/rpmsg fs/mbcache.c include/linux/mbcache.h fs/ext4/xattr.c fs/ext4/xattr.h fs/ext2/xattr.c drivers/soc/qcom drivers/staging drivers/gpu/msm drivers/media/platform/msm techpack arch/arm64/boot/dts arch/arm64/configs"
@@ -435,6 +438,47 @@ jobs:
           grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION) ' Makefile
           git diff --shortstat "$PRE" HEAD || true
           echo "::notice::Upstream CIP ${CIP_BRANCH} @ $(git rev-parse --short=8 "$CIP_REF") di-merge ke tree"
+
+      - name: Merge tag CIP cip138 + ST st22
+        working-directory: kernel
+        run: |
+          set -eo pipefail
+          git config user.name "ci"; git config user.email "ci@local"
+          for TAG in $EXTRA_TAGS; do
+            got=""
+            for U in "$CIP_REPO" $CIP_REPO_MIRRORS; do
+              if timeout 1500 git fetch -q --no-tags "$U" "refs/tags/$TAG"; then got="$U"; break; fi
+            done
+            [ -n "$got" ] || { echo "::error::tag $TAG tidak bisa diambil"; exit 1; }
+            REF="$(git rev-parse 'FETCH_HEAD^{commit}')"
+            if git merge-base --is-ancestor "$REF" HEAD; then
+              echo "::notice::$TAG sudah ada di tree"; continue
+            fi
+            git merge-base HEAD "$REF" >/dev/null || { echo "::error::$TAG tidak berbagi riwayat dengan tree"; exit 1; }
+            PRE="$(git rev-parse HEAD)"
+            if ! git merge --no-edit --no-ff -X ours -m "Merge $TAG" "$REF"; then
+              git diff --name-only --diff-filter=U > /tmp/tag-conflicts.txt
+              cat /tmp/tag-conflicts.txt
+              while IFS= read -r f; do
+                if git ls-files -u -- "$f" | awk '{print $3}' | grep -qx 2; then
+                  git checkout --ours -- "$f" && git add -- "$f"
+                else
+                  git rm -q -f -- "$f"
+                fi
+              done < /tmp/tag-conflicts.txt
+              [ -z "$(git diff --name-only --diff-filter=U)" ] || { echo "::error::konflik $TAG tidak terselesaikan"; exit 1; }
+              git commit -q --no-edit
+            fi
+            # area vendor dikembalikan ke versi tree, sama seperti merge CIP
+            for P in $CIP_KEEP_TREE; do
+              git cat-file -e "$PRE:$P" 2>/dev/null || continue
+              ADDED="$(git diff --no-renames --name-only --diff-filter=A "$PRE" HEAD -- "$P")"
+              if [ -n "$ADDED" ]; then echo "$ADDED" | xargs -r git rm -q -f --; fi
+              git checkout "$PRE" -- "$P"
+            done
+            git diff --cached --quiet || git commit -q -m "Keep tree version for vendor paths ($TAG)"
+            echo "::notice::$TAG di-merge"
+          done
 
       - name: Merge tag CAF (CodeLinaro msm-4.19)
         if: ${{ env.CAF_MERGE == 'true' }}
@@ -990,6 +1034,33 @@ jobs:
           git apply --index "$P"
           git -c user.name=port -c user.email=port@localhost commit -qm "tcp: BBRv3"
           echo "::notice::BBRv3 terpasang"
+
+      - name: Pasang Vorpal v2.3 + AEGIS v0.2 (vorpal-aegis-4.19.patch dari root repo)
+        working-directory: kernel
+        run: |
+          set -eo pipefail
+          P="$RUNNER_TEMP/vorpal-aegis-4.19.patch"
+          curl -fsSL -H "Authorization: Bearer ${{ github.token }}" -H "Accept: application/vnd.github.raw" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/contents/vorpal-aegis-4.19.patch?ref=${GITHUB_SHA}" -o "$P" \
+            || { echo "::error::vorpal-aegis-4.19.patch belum diunggah ke root repo"; exit 1; }
+          git apply --3way "$P"
+          DEF="arch/arm64/configs/${{ inputs.defconfig }}"
+          printf 'CONFIG_CPU_FREQ_GOV_VORPAL=y\nCONFIG_CPU_IDLE_GOV_AEGIS=y\n' >> "$DEF"
+          git add -A drivers/cpufreq drivers/cpuidle include/trace/events/vorpal.h kernel/sched/cpufreq_schedutil.c "$DEF"
+          git -c user.name=port -c user.email=port@localhost commit -qm "Port Vorpal v2.3 and AEGIS v0.2"
+
+      - name: Pasang BORE 7.0.0 (bore7-4.19.patch dari root repo)
+        if: ${{ env.PORT_BORE7 == 'true' }}
+        working-directory: kernel
+        run: |
+          set -eo pipefail
+          P="$RUNNER_TEMP/bore7-4.19.patch"
+          curl -fsSL -H "Authorization: Bearer ${{ github.token }}" -H "Accept: application/vnd.github.raw" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/contents/bore7-4.19.patch?ref=${GITHUB_SHA}" -o "$P" \
+            || { echo "::error::bore7-4.19.patch belum diunggah ke root repo"; exit 1; }
+          git apply --check "$P" || { echo "::error::bore7-4.19.patch tidak cocok dengan source ini"; exit 1; }
+          git apply --index "$P"
+          git -c user.name=port -c user.email=port@localhost commit -qm "sched: BORE 7.0.0 partial backport"
 
       - name: Backport lz4 1.11.1 + perbaikan dari re-noroi/kernel_sm8250
         if: ${{ env.RN_LZ4 == 'true' || env.RN_FIXES == 'true' }}
@@ -2266,7 +2337,7 @@ jobs:
           echo "Branch bawaan repo: ${BR:-?}"
           if [ -z "$KSU_REF" ]; then
             KSU_REF_NOTE="ujung branch ${BR:-bawaan} (commit terbaru)"
-            # Pin 1 (utama): commit sumber yang tertanam di APK manager (ksud 1.0.0-12-g591cb528). Berlaku bila ksu_version_code = versionCode APK itu.
+            # Pin 1 (utama): commit sumber yang tertanam di APK manager (ksud 1.0.0-12-gfb554f32). Berlaku bila ksu_version_code = versionCode APK itu.
             PINNED=0
             if [ "$KSU_VERSION_CODE" = "$KSU_APK_CODE" ] && [ -n "$KSU_APK_COMMIT" ] \
                && git -C KernelSU rev-parse -q --verify "${KSU_APK_COMMIT}^{commit}" >/dev/null \
@@ -2440,7 +2511,7 @@ jobs:
             echo "(nama paket ${KSU_MANAGER_PKG} tidak muncul di kernel/; wajar bila driver hanya memeriksa tanda tangan)"
           fi
 
-          # 3) Versi: samakan angka versi driver dengan versionCode manager (APK BakaSU v1.0.0 = 35353).
+          # 3) Versi: samakan angka versi driver dengan versionCode manager (APK BakaSU v1.0.0 = 35366).
           CODE="$KSU_VERSION_CODE"
           case "$CODE" in ''|*[!0-9]*) echo "::error::ksu_version_code harus angka (dapat: '$CODE')"; exit 1 ;; esac
           VPAT='(^|[[:space:]])(override[[:space:]]+)?KSU_VERSION[[:space:]]*[:?]?=|DKSU_VERSION='
