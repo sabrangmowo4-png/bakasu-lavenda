@@ -1,7 +1,7 @@
 name: Lavender Kernel 4.19 - BakaSU + NoMount + CIP + BBR + BORE + Maple
 
 # Simpan file ini di: .github/workflows/bakasu-lavender.yml
-# LAVENDER (Redmi Note 7, SDM660), disamakan dengan workflow whyred BakaSU 35366: BakaSU fb554f32, SUSFS Jack (11), NoMount v2.4.0,
+# LAVENDER (Redmi Note 7, SDM660), disamakan dengan workflow whyred BakaSU 35366: BakaSU fb554f32, SUSFS Jack (11), NoMount v2.4.1,
 # CIP, CAF, Maya, re-noroi (ROCCET + BPF + lz4 1.11.1 + 118 perbaikan), BBRv3, ADIOS, Baseband-guard, Reflex, Samsung SSG, BORE, Maple.
 # Yang berbeda hanya: defconfig (vendor/lavender-perf_defconfig), LTO default thin, ccache, packaging AnyKernel3 (lavender),
 # nama zip/release.
@@ -74,7 +74,7 @@ on:
         default: "かいぜん"
         required: true
       enable_nomount:
-        description: "Pasang NoMount v2.4.0 (built-in). Matikan untuk build pembanding tanpa NoMount."
+        description: "Pasang NoMount v2.4.1 (built-in). Matikan untuk build pembanding tanpa NoMount."
         type: boolean
         default: true
       enable_susfs:
@@ -270,8 +270,8 @@ env:
     318493c32952 ada4f2d67895 694961799dc3 e27fb4650706 e827d2ce51db b55905af22a5 e9b7e0369e16 679948b738b5
     4f978d4ec72c
 
-  # --- NoMount (built-in, di-pin ke tag rilis v2.4.0) ---
-  NOMOUNT_TAG: v2.4.0
+  # --- NoMount (built-in, di-pin ke tag rilis v2.4.1) ---
+  NOMOUNT_TAG: v2.4.1
   NOMOUNT_ENABLE: ${{ inputs.enable_nomount == false && 'false' || 'true' }}
 
   # --- SUSFS (Jack v2.4.0: patch kernel-side + skrip hook inline) + 10 opsi; sisi-KernelSU = bawaan BakaSU ---
@@ -3275,7 +3275,7 @@ jobs:
           tail -30 kernel/kallsyms.c
           grep -n 'kallsyms_on_each_symbol' include/linux/kallsyms.h || echo "(tidak dideklarasikan di kallsyms.h; driver mendeklarasikan sendiri)"
 
-      - name: Setup NoMount (v2.4.0)
+      - name: Setup NoMount (v2.4.1)
         if: ${{ env.NOMOUNT_ENABLE == 'true' }}
         working-directory: kernel
         run: |
@@ -4169,7 +4169,7 @@ jobs:
           for sym in $SELHIDE_SYMS; do scripts/config --file out/.config -e "$sym"; done
           echo "Simbol selinux_hide build-time: ${SELHIDE_SYMS:-(tidak ada; fitur murni runtime)}"
 
-          # --- NoMount v2.4.0 (built-in) ---
+          # --- NoMount v2.4.1 (built-in) ---
           if [ "$NOMOUNT_ENABLE" = "true" ]; then
             scripts/config --file out/.config -e NOMOUNT
           fi
