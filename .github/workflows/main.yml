@@ -1252,7 +1252,7 @@ jobs:
               s = re.sub(r"\bMIN_FREE_PAGES\b", "min_free_pages", s)
               sub(r"^(static int __init simple_lmk_init\(void\)\n\{\n\tstruct task_struct \*thread;\n)\n",
                   lambda m: m[1] +
-                  "\tunsigned long ram_pages = READ_ONCE(totalram_pages);\n"
+                  "\tunsigned long ram_pages = totalram_pages();\n"
                   "\tunsigned int target_mb = CONFIG_ANDROID_SIMPLE_LMK_MINFREE;\n\n"
                   "\tif (ram_pages <= LOW_RAM_LIMIT_PAGES)\n"
                   "\t\ttarget_mb = min(target_mb, LOW_RAM_MINFREE_MB);\n"
