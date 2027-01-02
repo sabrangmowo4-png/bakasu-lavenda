@@ -1238,20 +1238,50 @@ jobs:
           fi
 
           if [ "$RN_FIXES" = "true" ]; then
-            picked=0; skipped=""
-            for C in $RN_FIX_COMMITS; do
-              if git cherry-pick -x "$C" >/tmp/rn-pick.log 2>&1; then picked=$((picked+1)); continue; fi
-              # konflik / sudah ada (mis. dari CIP/CAF): lewati, dicatat di ringkasan
-              git cherry-pick --abort 2>/dev/null || git reset -q --hard
-              skipped="$skipped $C"
+            R="$GITHUB_WORKSPACE/rn-report"; rm -rf "$R"; mkdir -p "$R"
+            picked=0; pending="$RN_FIX_COMMITS"
+            # Beberapa putaran: commit yang gagal karena bergantung pada commit lain dicoba lagi
+            while [ -n "$pending" ]; do
+              next=""; before=$picked
+              for C in $pending; do
+                if git cherry-pick -x "$C" >/tmp/rn-pick.log 2>&1; then picked=$((picked+1)); rm -rf "$R/$C"; continue; fi
+                U="$(git diff --name-only --diff-filter=U)"
+                mkdir -p "$R/$C"; cp /tmp/rn-pick.log "$R/$C/log.txt"
+                if [ -n "$U" ]; then
+                  echo "$U" > "$R/$C/konflik.txt"
+                  git diff > "$R/$C/konflik.diff"
+                  git format-patch -1 --stdout "$C" > "$R/$C/commit.patch"
+                elif grep -qiE 'is now empty|nothing to commit|previous cherry-pick is now empty' /tmp/rn-pick.log; then
+                  echo "sudah ada di tree" > "$R/$C/sudah-ada.txt"
+                fi
+                git cherry-pick --abort 2>/dev/null || git reset -q --hard
+                next="$next $C"
+              done
+              pending="$next"
+              [ "$picked" -gt "$before" ] || break
             done
-            echo "::notice::perbaikan diterapkan: $picked, dilewati: $(echo $skipped | wc -w)"
+            ada=0; bentrok=0; lain=0
             {
               echo "### Backport re-noroi"
-              echo "- diterapkan: $picked"
-              for C in $skipped; do git log -1 --format='- dilewati: `%h` %s' "$C"; done
-            } >> "$GITHUB_STEP_SUMMARY"
+              for C in $pending; do
+                if [ -f "$R/$C/sudah-ada.txt" ]; then ada=$((ada+1)); st="sudah ada"
+                elif [ -f "$R/$C/konflik.txt" ]; then bentrok=$((bentrok+1)); st="BENTROK: $(tr '\n' ' ' < "$R/$C/konflik.txt")"
+                else lain=$((lain+1)); st="gagal lain"; fi
+                git log -1 --format="- \`%h\` %s -- $st" "$C"
+              done
+              echo "- diterapkan: $picked, sudah ada: $ada, bentrok: $bentrok, gagal lain: $lain"
+            } > "$R/ringkasan.md"
+            cat "$R/ringkasan.md" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::perbaikan diterapkan: $picked, sudah ada: $ada, bentrok: $bentrok, gagal lain: $lain"
           fi
+
+      - name: Upload laporan commit re-noroi
+        if: ${{ env.RN_FIXES == 'true' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: laporan-renoroi
+          path: rn-report
+          if-no-files-found: ignore
 
       - name: Perbaiki label unthrottle_throttle yang hilang (kernel/sched/fair.c)
         working-directory: kernel
@@ -4905,7 +4935,7 @@ jobs:
 
       - name: Upload laporan uji porting
         if: ${{ always() && env.PORT_PROBE == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: laporan-porting-renoroi
           path: port-report/
