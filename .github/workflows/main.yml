@@ -327,6 +327,10 @@ jobs:
           grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL) ' kernel/Makefile
           test -f "kernel/arch/arm64/configs/${{ inputs.defconfig }}"
 
+      - name: Catat commit asli branch source (sebelum semua merge)
+        working-directory: kernel
+        run: echo "SRC_ORIG_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
       - name: Integrasikan upstream CIP (linux-4.19.y-cip)
         if: ${{ env.CIP_MERGE == 'true' }}
         working-directory: kernel
@@ -1034,6 +1038,18 @@ jobs:
           git apply --index "$P"
           git -c user.name=port -c user.email=port@localhost commit -qm "tcp: BBRv3"
           echo "::notice::BBRv3 terpasang"
+
+      - name: Pulihkan file yang rusak akibat merge (irq, f2fs, dma-iommu)
+        working-directory: kernel
+        run: |
+          set -eo pipefail
+          FILES="kernel/irq fs/f2fs include/linux/f2fs_fs.h include/trace/events/f2fs.h drivers/iommu/dma-iommu.c"
+          echo "== commit yang mengubah file ini sejak branch asli =="
+          git log --format='%h %s' "$SRC_ORIG_SHA"..HEAD -- $FILES | head -40
+          # hapus dulu file yang ditambahkan merge, lalu kembalikan versi asli
+          git diff --no-renames --name-only --diff-filter=A "$SRC_ORIG_SHA" HEAD -- $FILES | xargs -r git rm -q -f --
+          git checkout "$SRC_ORIG_SHA" -- $FILES
+          git diff --cached --quiet || git -c user.name=port -c user.email=port@localhost commit -qm "Restore irq, f2fs and dma-iommu from source branch"
 
       - name: Pasang Vorpal v2.3 + AEGIS v0.2 (vorpal-aegis-4.19.patch dari root repo)
         working-directory: kernel
