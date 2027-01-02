@@ -1039,17 +1039,17 @@ jobs:
           git -c user.name=port -c user.email=port@localhost commit -qm "tcp: BBRv3"
           echo "::notice::BBRv3 terpasang"
 
-      - name: Pulihkan file yang rusak akibat merge (irq, f2fs, dma-iommu)
+      - name: Pulihkan file yang rusak akibat merge (irq, f2fs, dma-iommu, md)
         working-directory: kernel
         run: |
           set -eo pipefail
-          FILES="kernel/irq fs/f2fs include/linux/f2fs_fs.h include/trace/events/f2fs.h drivers/iommu/dma-iommu.c"
+          FILES="kernel/irq fs/f2fs include/linux/f2fs_fs.h include/trace/events/f2fs.h drivers/iommu/dma-iommu.c drivers/md include/linux/device-mapper.h"
           echo "== commit yang mengubah file ini sejak branch asli =="
-          git log --format='%h %s' "$SRC_ORIG_SHA"..HEAD -- $FILES | head -40
+          git log --no-merges --format='%h | %an | %ad | %s' --date=short "$SRC_ORIG_SHA"..HEAD -- $FILES | head -60
           # hapus dulu file yang ditambahkan merge, lalu kembalikan versi asli
           git diff --no-renames --name-only --diff-filter=A "$SRC_ORIG_SHA" HEAD -- $FILES | xargs -r git rm -q -f --
           git checkout "$SRC_ORIG_SHA" -- $FILES
-          git diff --cached --quiet || git -c user.name=port -c user.email=port@localhost commit -qm "Restore irq, f2fs and dma-iommu from source branch"
+          git diff --cached --quiet || git -c user.name=port -c user.email=port@localhost commit -qm "Restore irq, f2fs, dma-iommu and md from source branch"
 
       - name: Pasang Vorpal v2.3 + AEGIS v0.2 (vorpal-aegis-4.19.patch dari root repo)
         working-directory: kernel
