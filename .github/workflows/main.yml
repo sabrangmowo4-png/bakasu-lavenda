@@ -1062,6 +1062,142 @@ jobs:
           git apply --index "$P"
           git -c user.name=port -c user.email=port@localhost commit -qm "sched: BORE 7.0.0 partial backport"
 
+      - name: Simple LMK untuk Android 17 (dari re-noroi 5789f6a02b5e + cd07ead84760, tertanam)
+        working-directory: kernel
+        run: |
+          set -eo pipefail
+          cat > /tmp/slmk-a17.patch <<'SLMK_EOF'
+          diff --git a/drivers/android/Makefile b/drivers/android/Makefile
+          index 7c91293b6..014b68091 100644
+          --- a/drivers/android/Makefile
+          +++ b/drivers/android/Makefile
+          @@ -4,3 +4,8 @@ obj-$(CONFIG_ANDROID_BINDERFS)		+= binderfs.o
+           obj-$(CONFIG_ANDROID_BINDER_IPC)	+= binder.o binder_alloc.o
+           obj-$(CONFIG_ANDROID_BINDER_IPC_SELFTEST) += binder_alloc_selftest.o
+           obj-$(CONFIG_ANDROID_SIMPLE_LMK)	+= simple_lmk.o
+          +
+          +# PSI tiruan untuk Simple LMK bila PSI asli mati
+          +ifneq ($(CONFIG_PSI),y)
+          +obj-$(CONFIG_ANDROID_SIMPLE_LMK)	+= psi.o
+          +endif
+          diff --git a/drivers/android/psi.c b/drivers/android/psi.c
+          new file mode 100644
+          index 000000000..5fc161331
+          --- /dev/null
+          +++ b/drivers/android/psi.c
+          @@ -0,0 +1,59 @@
+          +// SPDX-License-Identifier: GPL-2.0
+          +/*
+          + * Simple LMK uses vmpressure, not scheduler PSI. Let Android register
+          + * ordinary PSI monitors without generating a second stream of LMK events.
+          + * These records are placeholders, not measured stall times.
+          + */
+          +#include <linux/module.h>
+          +#include <linux/poll.h>
+          +#include <linux/proc_fs.h>
+          +#include <linux/seq_file.h>
+          +
+          +static int slmk_psi_show(struct seq_file *m, void *v)
+          +{
+          +	seq_puts(m, "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n");
+          +	seq_puts(m, "full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n");
+          +	return 0;
+          +}
+          +
+          +static int psi_open(struct inode *inode, struct file *file)
+          +{
+          +	return single_open(file, slmk_psi_show, NULL);
+          +}
+          +
+          +static ssize_t psi_write(struct file *file, const char __user *buf,
+          +			 size_t count, loff_t *ppos)
+          +{
+          +	return count;
+          +}
+          +
+          +static __poll_t psi_poll(struct file *file, poll_table *wait)
+          +{
+          +	/* No EPOLLPRI: Simple LMK handles pressure in the kernel. */
+          +	return DEFAULT_POLLMASK;
+          +}
+          +
+          +static const struct file_operations psi_fops = {
+          +	.open		= psi_open,
+          +	.read		= seq_read,
+          +	.llseek		= seq_lseek,
+          +	.write		= psi_write,
+          +	.poll		= psi_poll,
+          +	.release	= single_release,
+          +};
+          +
+          +static int __init psi_proc_init(void)
+          +{
+          +	struct proc_dir_entry *dir = proc_mkdir("pressure", NULL);
+          +
+          +	if (!dir)
+          +		return -ENOMEM;
+          +	if (!proc_create("memory", 0, dir, &psi_fops) ||
+          +	    !proc_create("io", 0, dir, &psi_fops) ||
+          +	    !proc_create("cpu", 0, dir, &psi_fops)) {
+          +		remove_proc_subtree("pressure", NULL);
+          +		return -ENOMEM;
+          +	}
+          +	return 0;
+          +}
+          +module_init(psi_proc_init);
+          diff --git a/drivers/android/simple_lmk.c b/drivers/android/simple_lmk.c
+          index a587bdbc0..86bd58252 100644
+          --- a/drivers/android/simple_lmk.c
+          +++ b/drivers/android/simple_lmk.c
+          @@ -468,27 +468,31 @@ static struct notifier_block vmpressure_notif = {
+           	.priority = INT_MAX
+           };
+           
+          -/* Initialize Simple LMK when lmkd in Android writes to the minfree parameter */
+          -static int simple_lmk_init_set(const char *val, const struct kernel_param *kp)
+          +/* Android 17: lmkd no longer writes minfree, so start at boot */
+          +static int __init simple_lmk_init(void)
+           {
+          -	static atomic_t init_done = ATOMIC_INIT(0);
+           	struct task_struct *thread;
+           
+          -	if (!atomic_cmpxchg(&init_done, 0, 1)) {
+          -		thread = kthread_run(simple_lmk_reaper_thread, NULL,
+          -				     "simple_lmkd_reaper");
+          -		BUG_ON(IS_ERR(thread));
+          -		thread = kthread_run(simple_lmk_reclaim_thread, NULL,
+          -				     "simple_lmkd");
+          -		BUG_ON(IS_ERR(thread));
+          -		BUG_ON(vmpressure_notifier_register(&vmpressure_notif));
+          -	}
+          +	thread = kthread_run(simple_lmk_reaper_thread, NULL,
+          +			     "simple_lmkd_reaper");
+          +	BUG_ON(IS_ERR(thread));
+          +	thread = kthread_run(simple_lmk_reclaim_thread, NULL,
+          +			     "simple_lmkd");
+          +	BUG_ON(IS_ERR(thread));
+          +	BUG_ON(vmpressure_notifier_register(&vmpressure_notif));
+          +	return 0;
+          +}
+          +/* after vmpressure_global_init() */
+          +late_initcall_sync(simple_lmk_init);
+           
+          +/* older lmkd still writes this parameter */
+          +static int simple_lmk_minfree_set(const char *val, const struct kernel_param *kp)
+          +{
+           	return 0;
+           }
+           
+           static const struct kernel_param_ops simple_lmk_init_ops = {
+          -	.set = simple_lmk_init_set
+          +	.set = simple_lmk_minfree_set
+           };
+           
+           /* Needed to prevent Android from thinking there's no LMK and thus rebooting */
+          SLMK_EOF
+          git apply --index /tmp/slmk-a17.patch || { echo "::error::patch slmk A17 tidak cocok"; exit 1; }
+          git -c user.name=port -c user.email=port@localhost commit -qm "simple_lmk: Android 17 support (no minfree write, idle PSI)"
+
       - name: Backport lz4 1.11.1 + perbaikan dari re-noroi/kernel_sm8250
         if: ${{ env.RN_LZ4 == 'true' || env.RN_FIXES == 'true' }}
         working-directory: kernel
@@ -2712,500 +2848,106 @@ jobs:
           fi
           echo "::notice::SELinux BakaSU diperiksa (${KSU_SEL_NOTE})"
 
-      - name: Perluas selinux_hide BakaSU (selinux_hide_expand.sh, tertanam)
+      - name: Perluas selinux_hide BakaSU (versi BakaSU 35366, tertanam)
         if: ${{ env.SELINUX_HIDE_EXPAND == 'true' }}
         working-directory: kernel
         run: |
           set -eo pipefail
-          # Memakai gerbang SELinux BakaSU di atas (bukan langkah SELinux multisu). Skrip di bawah = selinux_hide_expand.sh apa adanya:
-          # menambah penjaga konteks privileged di selinux_hide_auto.c dan membuang akhiran "-dirty" di kernel/Kbuild.
-          # Hanya dua berkas itu yang berubah di KernelSU/ (tanpa commit lokal, HEAD tetap commit upstream).
-          cat > /tmp/selinux_hide_expand.sh <<'SELHIDE_SH_EOF'
-          #!/usr/bin/env bash
-          # SPDX-License-Identifier: GPL-2.0
-          #
-          # selinux_hide_expand.sh - block privileged SELinux context probes from
-          # application UIDs in KernelSU's selinux_hide feature.
-          #
-          # The patch adds guards that make the backup-policy fallback refuse to answer
-          # for privileged domains, so an app (uid >= 10000) cannot deduce the hidden
-          # SELinux state through /sys/fs/selinux, /proc/self/attr/current, or the
-          # App Zygote NETLINK_SELINUX socket security.selinux setxattr path:
-          #   - my_write_context(): reject blocked privileged contexts
-          #   - my_write_access():  reject "u:r:shell:s0" + "u:r:su:s0",
-          #                         "u:r:fsck_untrusted:s0", and blocked contexts
-          #   - ksu_handle_selinux_setprocattr(): reject blocked contexts
-          #   - ksu_handle_selinux_inode_setxattr(): reject blocked contexts before
-          #     context conversion (covers the socket setxattr probe added by
-          #     DuckDetector commit 51972c08354ef977e0f5423a97ebeafa441be58c)
-          #
-          # Blocked contexts: ksu/ksu_file, magisk/magisk_file, lsposed_file,
-          # droidspacesd, msd_app/msd_daemon, xposed_data/xposed_file, adbroot,
-          # zygisk_file, yukizygisk_file, kp.
-          #
-          # It also keeps the KSU commit SHA free of the "-dirty" suffix.
-          #
-          # --- fix note (selinux_hide_expand.sh) ---------------------------------
-          # The original version of this script applied all 6 guards as one literal
-          # unified diff. Hunks 1-5 (the blocked-context table, my_write_context,
-          # my_write_access, and ksu_handle_selinux_setprocattr) sit near the top of
-          # selinux_hide_auto.c and only ever drift by a uniform line offset when
-          # BakaSU pulls in upstream KernelSU commits, so `patch` still applies them
-          # with --fuzz=0 (just a reported offset).
-          #
-          # Hunk 6 (the ksu_handle_selinux_inode_setxattr guard) is different: BakaSU
-          # has repeatedly rewritten the body of that function itself (kallsyms symbol
-          # resolution, the "re-add fallback for is_original_xxx failed" commit,
-          # backup-policy sid fixes, etc.), so the 3 lines of context the hunk needs
-          # right before "sbsec = ksu_selinux_superblock(inode->i_sb);" no longer match
-          # verbatim, even with a correct offset - that's the
-          #   Hunk #6 FAILED at 554.
-          #   1 out of 6 hunks FAILED
-          # failure from the "Perluas selinux_hide BakaSU" CI step. A context patch
-          # can't survive that kind of internal rewrite, only a positional one can.
-          #
-          # So hunk 6 has been pulled out of the unified diff below and is now applied
-          # by apply_inode_setxattr_guard() with a small embedded Python helper that
-          # anchors on two things that don't change across BakaSU's rewrites: the
-          # ksu_handle_selinux_inode_setxattr() definition, and the
-          # "sbsec = ksu_selinux_superblock(inode->i_sb);" line inside it. It inserts
-          # the guard immediately before that line regardless of what BakaSU put in
-          # between, and is idempotent/revertible the same way the patch-based hunks
-          # are (checked by the presence of the guard's call to
-          # ksu_selinux_hide_blocked_context(value, size) inside that function body).
-          # -------------------------------------------------------------------------
-          #
-          # Usage:
-          #   scripts/patch/selinux_hide_expand.sh [--check|--revert] <tree>
-          #
-          # <tree> is either the kernel source root (KernelSU is cloned at
-          # <tree>/KernelSU and symlinked as drivers/kernelsu) or the KernelSU repo
-          # root itself.
-          set -euo pipefail
+          cat > /tmp/selinux_hide_expand.py <<'SELHIDE_PY_EOF'
+          import sys
+          p = sys.argv[1] + "/kernel/feature/selinux_hide/selinux_hide_auto.c"
+          s = open(p).read()
+          TABLE = r"""static const char *const ksu_selinux_hide_blocked_contexts[] = {
+              "u:r:ksu:s0",
+              "u:object_r:ksu_file:s0",
+              "u:r:magisk:s0",
+              "u:object_r:magisk_file:s0",
+              "u:object_r:lsposed_file:s0",
+              "u:r:droidspacesd:s0",
+              "u:r:msd_app:s0",
+              "u:r:msd_daemon:s0",
+              "u:object_r:xposed_data:s0",
+              "u:r:adbroot:s0",
+              "u:object_r:xposed_file:s0",
+              "u:object_r:zygisk_file:s0",
+              "u:object_r:yukizygisk_file:s0",
+              "u:r:kp:s0",
+          };
 
-          usage() {
-              cat <<'EOF'
-          Usage: selinux_hide_expand.sh [--check|--revert] <tree>
+          static bool ksu_selinux_hide_blocked_context(const void *value, size_t size)
+          {
+              const char *context = (const char *)value;
+              size_t context_len, i;
 
-            (no option)  apply the SELinux context guards
-            --check      report whether the guards are fully in place; no changes
-            --revert     remove the guards again
+              if (!context || !size)
+                  return false;
 
-          <tree> is the kernel source root (contains KernelSU/) or the KernelSU repo
-          root (contains kernel/Kbuild).
+              context_len = strnlen(context, size);
+              for (i = 0; i < sizeof(ksu_selinux_hide_blocked_contexts) / sizeof(ksu_selinux_hide_blocked_contexts[0]); i++) {
+                  const char *blocked = ksu_selinux_hide_blocked_contexts[i];
+                  size_t blocked_len = strlen(blocked);
 
-          Examples:
-            scripts/patch/selinux_hide_expand.sh /path/to/kernel
-            scripts/patch/selinux_hide_expand.sh --check /path/to/kernel/KernelSU
-            scripts/patch/selinux_hide_expand.sh --revert /path/to/kernel
-
-          Rebuild and flash the kernel after applying.  A backup of each edited file is
-          written next to it as *.selinux_hide.bak.
-          EOF
-          }
-
-          MODE=apply
-          KDIR=
-          while [ $# -gt 0 ]; do
-              case "$1" in
-                  --check) MODE=check ;;
-                  --revert) MODE=revert ;;
-                  -h|--help) usage; exit 0 ;;
-                  --*) echo "error: unknown option: $1" >&2; usage >&2; exit 2 ;;
-                  *)
-                      if [ -n "$KDIR" ]; then
-                          echo "error: only one tree may be given" >&2
-                          exit 2
-                      fi
-                      KDIR=$1
-                      ;;
-              esac
-              shift
-          done
-
-          if [ -z "$KDIR" ]; then
-              usage >&2
-              exit 2
-          fi
-          if [ ! -d "$KDIR" ]; then
-              echo "error: '$KDIR' is not a directory" >&2
-              exit 1
-          fi
-          if ! command -v patch >/dev/null 2>&1; then
-              echo "error: patch is required to apply the changes" >&2
-              exit 1
-          fi
-          if ! command -v python3 >/dev/null 2>&1; then
-              echo "error: python3 is required to apply the inode_setxattr guard" >&2
-              exit 1
-          fi
-
-          KDIR=$(cd "$KDIR" && pwd -P)
-          KSU_ROOT=
-          for candidate in "$KDIR" "$KDIR/KernelSU"; do
-              if [ -f "$candidate/kernel/Kbuild" ] &&
-                 [ -f "$candidate/kernel/feature/selinux_hide/selinux_hide_auto.c" ]; then
-                  KSU_ROOT=$candidate
-                  break
-              fi
-          done
-          if [ -z "$KSU_ROOT" ] && [ -e "$KDIR/drivers/kernelsu" ]; then
-              # drivers/kernelsu -> KernelSU/kernel
-              candidate=$(dirname "$(realpath "$KDIR/drivers/kernelsu")")
-              if [ -f "$candidate/kernel/Kbuild" ] &&
-                 [ -f "$candidate/kernel/feature/selinux_hide/selinux_hide_auto.c" ]; then
-                  KSU_ROOT=$candidate
-              fi
-          fi
-          if [ -z "$KSU_ROOT" ]; then
-              echo "error: KernelSU tree not found under '$KDIR'" >&2
-              echo "       expected kernel/feature/selinux_hide/selinux_hide_auto.c" >&2
-              exit 1
-          fi
-
-          SELINUX_HIDE_AUTO_C="$KSU_ROOT/kernel/feature/selinux_hide/selinux_hide_auto.c"
-
-          PATCH_FILE=$(mktemp "${TMPDIR:-/tmp}/selinux_hide_patch.XXXXXX")
-          ANCHOR_SCRIPT=$(mktemp "${TMPDIR:-/tmp}/selinux_hide_anchor.XXXXXX.py")
-          trap 'rm -f "$PATCH_FILE" "$ANCHOR_SCRIPT"' EXIT
-
-          # Hunks 1-5 only: Kbuild SHA fix, the blocked-context table, my_write_context
-          # (both call sites), my_write_access, and ksu_handle_selinux_setprocattr.
-          # The former hunk 6 (ksu_handle_selinux_inode_setxattr) is applied separately
-          # by apply_inode_setxattr_guard(), see the fix note above.
-          cat > "$PATCH_FILE" <<'EOF'
-          diff --git a/kernel/Kbuild b/kernel/Kbuild
-          index b637cd8e..08b27cdb 100644
-          --- a/kernel/Kbuild
-          +++ b/kernel/Kbuild
-          @@ -82,7 +82,7 @@ KSU_VERSION := $(shell expr 30000 + $(KSU_LOCAL_VERSION) + 700)
-           KSU_TAG_NAME    := $(shell cd $(KSU_SRC); $(GIT_BIN) describe --abbrev=0 --tags 2>/dev/null || echo "v4.1.0")
-           KSU_COMMIT_SHA  := $(shell cd $(KSU_SRC); $(GIT_BIN) rev-parse --short=8 HEAD 2>/dev/null || echo "unknown")
-           ifneq ($(shell cd $(KSU_SRC); $(GIT_BIN) diff-index --quiet HEAD; echo $$?),0)
-          -KSU_COMMIT_SHA  := $(KSU_COMMIT_SHA)-dirty
-          +KSU_COMMIT_SHA  := $(KSU_COMMIT_SHA)
-           endif
-           KSU_BRANCH_NAME := $(shell cd $(KSU_SRC); $(GIT_BIN) branch --show-current 2>/dev/null || echo "unknown")
-           
-          diff --git a/kernel/feature/selinux_hide/selinux_hide_auto.c b/kernel/feature/selinux_hide/selinux_hide_auto.c
-          index a37b1d0c..e571f2b4 100644
-          --- a/kernel/feature/selinux_hide/selinux_hide_auto.c
-          +++ b/kernel/feature/selinux_hide/selinux_hide_auto.c
-          @@ -188,6 +188,57 @@ static write_op_fn orig_context_write, orig_access_write;
-               #endif
-           // clang-format on
-           
-          +static const char *const ksu_selinux_hide_blocked_contexts[] = {
-          +    "u:r:ksu:s0",
-          +    "u:object_r:ksu_file:s0",
-          +    "u:r:magisk:s0",
-          +    "u:object_r:magisk_file:s0",
-          +    "u:object_r:lsposed_file:s0",
-          +    "u:r:droidspacesd:s0",
-          +    "u:r:msd_app:s0",
-          +    "u:r:msd_daemon:s0",
-          +    "u:object_r:xposed_data:s0",
-          +    "u:r:adbroot:s0",
-          +    "u:object_r:xposed_file:s0",
-          +    "u:object_r:zygisk_file:s0",
-          +    "u:object_r:yukizygisk_file:s0",
-          +    "u:r:kp:s0",
-          +};
-          +
-          +static bool ksu_selinux_hide_blocked_context(const void *value, size_t size)
-          +{
-          +    const char *context = (const char *)value;
-          +    size_t context_len, i;
-          +
-          +    if (!context || !size)
-          +        return false;
-          +
-          +    context_len = strnlen(context, size);
-          +    for (i = 0; i < sizeof(ksu_selinux_hide_blocked_contexts) / sizeof(ksu_selinux_hide_blocked_contexts[0]); i++) {
-          +        const char *blocked = ksu_selinux_hide_blocked_contexts[i];
-          +        size_t blocked_len = strlen(blocked);
-          +
-          +        if (context_len >= blocked_len && !memcmp(context, blocked, blocked_len) &&
-          +            (context_len == blocked_len || context[blocked_len] == ':'))
-          +            return true;
-          +    }
-          +    return false;
-          +}
-          +
-          +static bool ksu_selinux_hide_blocked_context_text(const char *text, size_t size)
-          +{
-          +    size_t i;
-          +
-          +    if (!text || !size)
-          +        return false;
-          +
-          +    for (i = 0; i < sizeof(ksu_selinux_hide_blocked_contexts) / sizeof(ksu_selinux_hide_blocked_contexts[0]); i++) {
-          +        if (strnstr(text, ksu_selinux_hide_blocked_contexts[i], size))
-          +            return true;
-          +    }
-          +    return false;
-          +}
-          +
-           static ssize_t my_write_context(struct file *file, char *buf, size_t size)
-           {
-               // apply to all app uids
-          @@ -208,6 +259,10 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
-               if (length) {
-                   goto out;
-               }
-          +    if (ksu_selinux_hide_blocked_context_text(buf, size)) {
-          +        length = -EINVAL;
-          +        goto out;
-          +    }
-           
-               length = security_sid_to_context_with_policy(backup_sepolicy, sid, &canon, &len);
-               if (length)
-          @@ -217,6 +272,10 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
-                                                    NULL);
-               if (length)
-                   goto out;
-          +    if (ksu_selinux_hide_blocked_context_text(buf, size)) {
-          +        length = -EINVAL;
-          +        goto out;
-          +    }
-           
-               length = ksu_security_sid_to_context(backup_policydb, backup_sidtab, sid, &canon, &len);
-               if (length)
-          @@ -250,6 +309,12 @@ static ssize_t my_write_access(struct file *file, char *buf, size_t size)
-               struct av_decision avd;
-               ssize_t length;
-           
-          +    if ((strnstr(buf, "u:r:shell:s0", size) && strnstr(buf, "u:r:su:s0", size)) ||
-          +        strnstr(buf, "u:r:fsck_untrusted:s0", size) || ksu_selinux_hide_blocked_context_text(buf, size)) {
-          +        length = -EINVAL;
-          +        goto out;
-          +    }
-          +
-               length = ksu_avc_has_perm_compat(current_sid(), SECINITSID_SECURITY, SECCLASS_SECURITY, SECURITY__COMPUTE_AV, NULL);
-               if (length)
-                   goto out;
-          @@ -381,6 +446,11 @@ int __nocfi ksu_handle_selinux_setprocattr(struct task_struct *p, char *name, vo
-                   if (error) {
-                       return error;
-                   }
-          +        // Reject hidden privileged contexts only after the same backup-policy
-          +        // parse an invalid context takes, so rejection timing stays symmetric.
-          +        if (ksu_selinux_hide_blocked_context(str, size)) {
-          +            return -EINVAL;
-          +        }
-               }
-           
-               new = prepare_creds();
-          EOF
-
-          # BakaSU fa2d5e6d (e5445ab1 "set fallback version to v1.0.0") mengganti nilai fallback KSU_TAG_NAME di Kbuild dari "v4.1.0"
-          # ke "v1.0.0". Baris itu adalah konteks hunk 1; samakan konteks patch dengan isi Kbuild yang ada supaya cocok di kedua versi.
-          if grep -q 'echo "v1\.0\.0")' "$KSU_ROOT/kernel/Kbuild" 2>/dev/null; then
-            sed -i 's/echo "v4\.1\.0")/echo "v1.0.0")/' "$PATCH_FILE"
-            echo "::notice::Konteks Kbuild patch disesuaikan: fallback KSU_TAG_NAME = v1.0.0"
-          fi
-
-          # Anchor-based insertion for ksu_handle_selinux_inode_setxattr(): finds the
-          # function by its definition (regardless of which of the three
-          # LINUX_VERSION_CODE signature variants is active) and inserts the guard
-          # directly before the "sbsec = ksu_selinux_superblock(inode->i_sb);" line
-          # inside that function body, wherever BakaSU's own rewrites have put it.
-          cat > "$ANCHOR_SCRIPT" <<'PYEOF'
-          import re, sys
-
-          path, mode = sys.argv[1], sys.argv[2]
-          text = open(path, encoding="utf-8").read()
-
-          MARKER = "ksu_selinux_hide_blocked_context(value, size)"
-          GUARD = (
-              "    // App Zygote NETLINK_SELINUX socket context probes reach this hook via\n"
-              "    // setxattr(\"/proc/self/fd/<fd>\", \"security.selinux\", ...). Hide privileged\n"
-              "    // contexts as nonexistent before validating against the backup policy,\n"
-              "    // otherwise contexts present in the original ROM policy (e.g. adbroot)\n"
-              "    // still yield EACCES and disclose their existence.\n"
-              "    if (" + MARKER + ")\n"
-              "        return -EINVAL;\n\n"
-          )
-
-          def_re = re.compile(
-              r"int __nocfi ksu_handle_selinux_inode_setxattr\([^;{]*?\)\s*\n(?:#(?:elif|else)[^\n]*\n"
-              r"int __nocfi ksu_handle_selinux_inode_setxattr\([^;{]*?\)\s*\n)*#?(?:endif\s*\n)?\{",
-              re.S,
-          )
-          m = def_re.search(text)
-          if not m:
-              print("ANCHOR_NOT_FOUND: ksu_handle_selinux_inode_setxattr() definition not found")
-              sys.exit(2)
-          body_start = m.end()
-
-          end_re = re.compile(r"\n\}", re.S)
-          e = end_re.search(text, body_start)
-          if not e:
-              print("ANCHOR_NOT_FOUND: end of ksu_handle_selinux_inode_setxattr() not found")
-              sys.exit(2)
-          body_end = e.start()
-          body = text[body_start:body_end]
-
-          if mode == "check":
-              present = MARKER in body
-              print("GUARD_PRESENT" if present else "GUARD_ABSENT")
-              sys.exit(0 if present else 1)
-
-          if mode == "revert":
-              if MARKER not in body:
-                  print("nothing to revert")
-                  sys.exit(0)
-              new_body = body.replace(GUARD, "", 1)
-              if new_body == body:
-                  print("ANCHOR_NOT_FOUND: guard text not found verbatim for revert")
-                  sys.exit(2)
-              open(path, "w", encoding="utf-8").write(text[:body_start] + new_body + text[body_end:])
-              print("reverted")
-              sys.exit(0)
-
-          # mode == apply
-          if MARKER in body:
-              print("already applied")
-              sys.exit(0)
-
-          anchor_re = re.compile(r"[ \t]*sbsec = ksu_selinux_superblock\(inode->i_sb\);\n")
-          am = anchor_re.search(body)
-          if not am:
-              print("ANCHOR_NOT_FOUND: sbsec = ksu_selinux_superblock(inode->i_sb); not found inside the function")
-              sys.exit(2)
-
-          new_body = body[:am.start()] + GUARD + body[am.start():]
-          open(path, "w", encoding="utf-8").write(text[:body_start] + new_body + text[body_end:])
-          print("applied")
-          PYEOF
-
-          dry_run() {
-              local direction=$1
-              if [ "$direction" = reverse ]; then
-                  patch -R -p1 -d "$KSU_ROOT" --batch --fuzz=0 --forward --dry-run < "$PATCH_FILE" >/dev/null 2>&1
-              else
-                  patch -p1 -d "$KSU_ROOT" --batch --fuzz=0 --forward --dry-run < "$PATCH_FILE" >/dev/null 2>&1
-              fi
-          }
-
-          anchor_guard() {
-              # $1 = check|apply|revert ; prints ANCHOR_NOT_FOUND/GUARD_* lines on stdout
-              python3 "$ANCHOR_SCRIPT" "$SELINUX_HIDE_AUTO_C" "$1"
-          }
-
-          backup_opts=(-b -z .selinux_hide.bak)
-
-          if [ "$MODE" = check ]; then
-              patch_reverse_ok=0; patch_forward_ok=0
-              dry_run reverse && patch_reverse_ok=1
-              dry_run forward && patch_forward_ok=1
-              guard_present=0
-              anchor_guard check >/dev/null 2>&1 && guard_present=1
-
-              if [ "$patch_reverse_ok" = 1 ] && [ "$guard_present" = 1 ]; then
-                  echo "check: guards are fully applied in $KSU_ROOT"
-                  exit 0
-              fi
-              if [ "$patch_forward_ok" = 1 ] && [ "$guard_present" = 0 ]; then
-                  echo "check: guards are not applied in $KSU_ROOT"
-                  exit 1
-              fi
-              echo "check: tree does not match the expected patched or unpatched state" >&2
-              echo "       (unified-diff hunks: $([ "$patch_reverse_ok" = 1 ] && echo applied || { [ "$patch_forward_ok" = 1 ] && echo "not applied" || echo "mismatched"; }); inode_setxattr guard: $([ "$guard_present" = 1 ] && echo present || echo absent))" >&2
-              exit 1
-          fi
-
-          if [ "$MODE" = apply ]; then
-              cp -f "$SELINUX_HIDE_AUTO_C" "$SELINUX_HIDE_AUTO_C.selinux_hide.bak"
-
-              already_patch=0
-              if dry_run reverse; then
-                  already_patch=1
-              elif ! dry_run forward; then
-                  echo "error: patch does not apply cleanly; the tree may already be partially patched" >&2
-                  exit 1
-              else
-                  patch -p1 -d "$KSU_ROOT" --batch --fuzz=0 --forward "${backup_opts[@]}" < "$PATCH_FILE"
-              fi
-
-              guard_out=$(anchor_guard apply) || {
-                  echo "error: $guard_out" >&2
-                  exit 1
+                  if (context_len >= blocked_len && !memcmp(context, blocked, blocked_len) &&
+                      (context_len == blocked_len || context[blocked_len] == ':'))
+                      return true;
               }
-
-              if [ "$already_patch" = 1 ] && [ "$guard_out" = "already applied" ]; then
-                  echo "already applied; nothing to do"
-                  exit 0
-              fi
-              echo "applied; rebuild the kernel and flash it"
-              exit 0
-          fi
-
-          # MODE = revert
-          cp -f "$SELINUX_HIDE_AUTO_C" "$SELINUX_HIDE_AUTO_C.selinux_hide.bak"
-
-          reverted_anything=0
-
-          if dry_run reverse; then
-              patch -R -p1 -d "$KSU_ROOT" --batch --fuzz=0 --forward "${backup_opts[@]}" < "$PATCH_FILE"
-              reverted_anything=1
-          elif ! dry_run forward; then
-              echo "error: patch cannot be reverted cleanly; the tree may have local changes" >&2
-              exit 1
-          fi
-
-          guard_out=$(anchor_guard revert) || {
-              echo "error: $guard_out" >&2
-              exit 1
+              return false;
           }
-          [ "$guard_out" = "reverted" ] && reverted_anything=1
 
-          if [ "$reverted_anything" = 1 ]; then
-              echo "reverted; rebuild the kernel and flash it"
-              exit 0
-          fi
-          echo "not applied; nothing to do"
-          exit 0
-          SELHIDE_SH_EOF
-          # Bila repo punya selinux_hide_expand.sh di root, pakai itu; bila tidak ada, pakai salinan tertanam di atas.
-          if curl -fsSL -H "Authorization: Bearer ${{ github.token }}" -H "Accept: application/vnd.github.raw" \
-               "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/contents/selinux_hide_expand.sh?ref=${GITHUB_SHA}" -o /tmp/selhide_repo.sh; then
-            cp /tmp/selhide_repo.sh /tmp/selinux_hide_expand.sh
-            echo "::notice::memakai selinux_hide_expand.sh dari repo"
-          else
-            echo "selinux_hide_expand.sh tidak ada di repo; memakai salinan tertanam"
-          fi
-          chmod +x /tmp/selinux_hide_expand.sh
-          K="$PWD/KernelSU"
-          if /tmp/selinux_hide_expand.sh --check "$K"; then
-            echo "::notice::guard selinux_hide sudah ada di ${KSU_LABEL}; dilewati"
-          else
-            if ! /tmp/selinux_hide_expand.sh "$K"; then
-              # Diagnosis: hunk mana yang gagal + isi bagian terkait dari berkas BakaSU ini (kirim log langkah ini bila gagal).
-              awk '/^cat > "\$PATCH_FILE" <<.EOF.$/{f=1;next} f&&/^EOF$/{exit} f' /tmp/selinux_hide_expand.sh > /tmp/selhide.patch
-              echo "== Patch dari skrip: $(grep -c '^@@' /tmp/selhide.patch) hunk =="
-              echo "== patch --dry-run (per hunk) =="
-              patch -p1 -d "$K" --fuzz=0 --forward --dry-run < /tmp/selhide.patch || true
-              echo "== blob BakaSU ini vs blob dasar patch (Kbuild b637cd8e, selinux_hide_auto.c a37b1d0c) =="
-              git -C "$K" rev-parse --short=8 HEAD:kernel/Kbuild HEAD:kernel/feature/selinux_hide/selinux_hide_auto.c || true
-              echo "== kernel/Kbuild baris 76-96 =="; sed -n '76,96p' "$K/kernel/Kbuild" || true
-              F="$K/kernel/feature/selinux_hide/selinux_hide_auto.c"
-              echo "== selinux_hide_auto.c: $(wc -l < "$F") baris; riwayat =="; git -C "$K" log -6 --format='%h %ad %s' --date=short -- kernel/feature/selinux_hide/selinux_hide_auto.c
-              for fn in 'static write_op_fn' 'ssize_t my_write_context' 'ssize_t my_write_access' 'ksu_handle_selinux_setprocattr' 'ksu_handle_selinux_inode_setxattr'; do
-                echo "== grep: ${fn} =="; grep -nF -B2 -A14 "$fn" "$F" | head -60 || true
-              done
-              echo "::error::selinux_hide_expand.sh tidak cocok dengan BakaSU ${KSU_LABEL} (${KSU_COMMIT:0:8}); lihat hunk yang gagal di atas. Kirim log langkah ini."
-              exit 1
-            fi
-            /tmp/selinux_hide_expand.sh --check "$K" || { echo "::error::guard selinux_hide tidak lengkap setelah diterapkan"; exit 1; }
-          fi
-          find KernelSU -name '*.selinux_hide.bak' -delete
+          static bool ksu_selinux_hide_blocked_context_text(const char *text, size_t size)
+          {
+              size_t i;
+
+              if (!text || !size)
+                  return false;
+
+              for (i = 0; i < sizeof(ksu_selinux_hide_blocked_contexts) / sizeof(ksu_selinux_hide_blocked_contexts[0]); i++) {
+                  if (strnstr(text, ksu_selinux_hide_blocked_contexts[i], size))
+                      return true;
+              }
+              return false;
+          }
+
+          """
+
+          def fn(name):
+              i = s.index(name)
+              return i, s.index("\n}\n", i)
+
+          def insert(name, anchor, code, after=False):
+              global s
+              i, j = fn(name)
+              k = s.find(anchor, i, j)
+              if k < 0:
+                  sys.exit("::error::anchor tidak ditemukan di %s: %r" % (name, anchor))
+              if after:
+                  k += len(anchor)
+              s = s[:k] + code + s[k:]
+
+          def reject(cond):
+              return "    if (%s) {\n        length = -EINVAL;\n        goto out;\n    }\n\n" % cond
+
+          i = s.index("static ssize_t my_write_context(")
+          s = s[:i] + TABLE + s[i:]
+          insert("static ssize_t my_write_context(", "    length = -ERANGE;\n",
+                 reject("ksu_selinux_hide_blocked_context_text(buf, size)"))
+          insert("static ssize_t my_write_access(",
+                 "    length = ksu_avc_has_perm_compat(current_sid(), SECINITSID_SECURITY",
+                 reject('(strnstr(buf, "u:r:shell:s0", size) && strnstr(buf, "u:r:su:s0", size)) ||\n'
+                        '        strnstr(buf, "u:r:fsck_untrusted:s0", size) || ksu_selinux_hide_blocked_context_text(buf, size)'))
+          insert("int __nocfi ksu_handle_selinux_setprocattr(struct task_struct", "    new = prepare_creds();",
+                 "    if (size && ksu_selinux_hide_blocked_context(value, size))\n        return -EINVAL;\n\n")
+          insert("int __nocfi ksu_handle_selinux_inode_setxattr(struct mnt_idmap", "    sbsec = ksu_selinux_superblock(inode->i_sb);",
+                 "    if (ksu_selinux_hide_blocked_context(value, size))\n        return -EINVAL;\n\n")
+          open(p, "w").write(s)
+          SELHIDE_PY_EOF
+          python3 /tmp/selinux_hide_expand.py "$PWD/KernelSU"
+          # cegah akhiran -dirty pada versi driver
+          sed -i 's/^KSU_COMMIT_SHA  := \$(KSU_COMMIT_SHA)-dirty$/KSU_COMMIT_SHA  := $(KSU_COMMIT_SHA)/' KernelSU/kernel/Kbuild
+          ! grep -q -- '-dirty' KernelSU/kernel/Kbuild || { echo "::error::baris -dirty di Kbuild berubah"; exit 1; }
           grep -q 'ksu_selinux_hide_blocked_context' KernelSU/kernel/feature/selinux_hide/selinux_hide_auto.c
-          ! grep -q -- '-dirty' KernelSU/kernel/Kbuild || grep -n -- '-dirty' KernelSU/kernel/Kbuild
-          [ "$(git -C KernelSU rev-parse HEAD)" = "$KSU_COMMIT" ] || { echo "::error::HEAD KernelSU/ berubah"; exit 1; }
-          git -C KernelSU status --porcelain --untracked-files=no
           echo "SELINUX_HIDE_EXPANDED=1" >> "$GITHUB_ENV"
-          echo "::notice::selinux_hide diperluas (selinux_hide_expand.sh) di ${KSU_LABEL}"
+          echo "::notice::selinux_hide diperluas di ${KSU_LABEL}"
 
       - name: Diagnosis SELinux / DirtySepolicy BakaSU + SUSFS (informasi, tidak menggagalkan build)
         working-directory: kernel
