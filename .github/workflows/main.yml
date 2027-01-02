@@ -2072,6 +2072,14 @@ jobs:
           fi
           echo "OK      integritas patch SUSFS tertanam (sha256 ${PSHA:0:12})"
 
+      - name: Simpan fs/namespace.c sebelum SUSFS (untuk merapikan patch)
+        if: ${{ env.SUSFS_ENABLE == 'true' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: namespace-sebelum-susfs
+          path: kernel/fs/namespace.c
+          if-no-files-found: error
+
       - name: Integrasikan SUSFS Jack (kernel-side, 4.19)
         if: ${{ env.SUSFS_ENABLE == 'true' }}
         working-directory: kernel
